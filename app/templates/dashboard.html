@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>部门</h1>
+    <p class="muted">每个部门独立的值班池，每个办公室独立的值为池。</p>
+  </div>
+</div>
+{% if msg %}<div class="flash">{{ msg }}</div>{% endif %}
+
+<section class="card">
+  <h2>新建部门</h2>
+  <form method="post" action="/admin/departments" class="inline-form">
+    <input type="text" name="name" placeholder="部门名称" required>
+    <button class="primary" type="submit">创建</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>部门列表</h2>
+  {% if rows %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>部门</th><th>人员</th><th>办公室</th><th>未来班次</th><th>待补</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td><a href="/admin/d/{{ row.dept.id }}">{{ row.dept.name }}</a></td>
+          <td>{{ row.people }}</td>
+          <td>{{ row.offices }}</td>
+          <td>{{ row.upcoming }}</td>
+          <td>{% if row.unfilled %}<span class="badge danger">{{ row.unfilled }}</span>{% else %}0{% endif %}</td>
+          <td><a class="btn ghost" href="/admin/d/{{ row.dept.id }}">进入</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">还没有部门，先创建一个。</p>
+  {% endif %}
+</section>
+{% endblock %}

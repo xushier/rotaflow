@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.env
+server.log
+cookies*.txt
+.tmp/
+.screenshots/
+.trae-html-share-packages/
+ui-preview/

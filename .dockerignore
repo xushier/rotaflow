@@ -1,0 +1,14 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+data
+.env
+server.log
+.tmp
+.screenshots
+.trae-html-share-packages
+ui-preview
+frontend/node_modules
+frontend/dist

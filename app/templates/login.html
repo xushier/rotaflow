@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · 部门轮值</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-body">
+<main class="login-card">
+  <h1>部门轮值排班</h1>
+  <p class="muted">管理后台</p>
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+  <form method="post" action="/admin/login">
+    <label>管理员密码
+      <input type="password" name="password" autofocus required>
+    </label>
+    <button type="submit" class="primary">登录</button>
+  </form>
+  <p class="hint">默认密码 admin123，请通过 ADMIN_PASSWORD 环境变量修改。</p>
+</main>
+</body>
+</html>

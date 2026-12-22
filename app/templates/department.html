@@ -1,0 +1,321 @@
+{% extends "base.html" %}
+{% block content %}
+{% set status_labels = {'pending': '待确认', 'confirmed': '已确认', 'auto_accepted': '默认接受', 'transferred': '已转出', 'cancelled': '已取消'} %}
+{% set source_labels = {'rotation': '轮值', 'priority': '返岗优先', 'iou': '换班履约', 'reassign': '顺延', 'delegate': '指定', 'swap': '换班', 'admin': '管理员'} %}
+{% set kind_labels = {'trip': '出差', 'leave': '请假', 'other': '其他'} %}
+<div class="page-head">
+  <div>
+    <h1>{{ dept.name }}</h1>
+    <p class="muted">未补班次 {{ unfilled }} 个 · 通知链接基址 {{ base_url }}</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn ghost" href="/admin">返回部门</a>
+  </div>
+</div>
+{% if msg %}<div class="flash">{{ msg }}</div>{% endif %}
+
+<nav class="anchors">
+  <a href="#schedule">排班</a>
+  <a href="#people">人员</a>
+  <a href="#calendar">日历</a>
+  <a href="#notify">通知</a>
+  <a href="#ledger">台账</a>
+</nav>
+
+<section id="schedule" class="card">
+  <h2>排班表</h2>
+  <div class="toolbar">
+    <form method="get" action="/admin/d/{{ dept.id }}" class="inline-form">
+      <input type="date" name="start" value="{{ range_start }}">
+      <input type="date" name="end" value="{{ range_end }}">
+      <button type="submit">查看</button>
+      <a class="btn ghost" href="/admin/d/{{ dept.id }}/export?start={{ range_start }}&end={{ range_end }}">导出 CSV</a>
+    </form>
+    <form method="post" action="/admin/d/{{ dept.id }}/generate" class="inline-form">
+      <input type="date" name="start" value="{{ today }}">
+      <input type="date" name="end" value="{{ range_end }}">
+      <button class="primary" type="submit">生成排班</button>
+    </form>
+  </div>
+  <p class="hint">生成规则：休息日和勾选过的节假日排值班，工作日排值日；调休上班的周六按工作日处理。</p>
+  {% if rows %}
+  <div class="table-wrap">
+    <table class="schedule">
+      <thead>
+        <tr><th>日期</th><th>类型</th><th>办公室</th><th>人员 / 状态</th><th>调整</th></tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td class="nowrap">{{ row.slot.day }} <span class="muted">{{ weekday_cn(row.slot.day) }}</span></td>
+          <td>{{ row.duty_label }}</td>
+          <td>{{ row.office.name if row.office else '全部门' }}</td>
+          <td>
+            {% if row.slot.status in ('cancelled', 'cancelled_calendar') %}
+              <span class="badge cancelled">已取消</span>
+            {% elif row.person %}
+              {{ row.person.name }}
+              <span class="badge {{ row.assignment.status }}">{{ status_labels.get(row.assignment.status, row.assignment.status) }}</span>
+              <span class="muted small">{{ source_labels.get(row.assignment.source, row.assignment.source) }}</span>
+            {% else %}
+              <span class="badge danger">待补</span>
+            {% endif %}
+          </td>
+          <td>
+            <form method="post" action="/admin/d/{{ dept.id }}/slots/{{ row.slot.id }}/reassign" class="inline-form tight">
+              <select name="person_id" required>
+                <option value="">选择人员</option>
+                {% for p in people if p.active %}
+                  {% if row.slot.duty_type == 'clean' and p.office_id != row.slot.office_id %}{% else %}
+                  <option value="{{ p.id }}">{{ p.name }}{% if p.office_id %} · {{ office_map[p.office_id].name }}{% endif %}</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+              <button type="submit" class="mini">调整</button>
+            </form>
+            <form method="post" action="/admin/d/{{ dept.id }}/slots/{{ row.slot.id }}/cancel" class="inline-form tight" onsubmit="return confirm('取消该班次？')">
+              <button type="submit" class="mini danger">取消</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">该时间段还没有班次，点“生成排班”。</p>
+  {% endif %}
+</section>
+
+<section id="people" class="card">
+  <h2>办公室与人员</h2>
+  <div class="grid-2">
+    <div>
+      <h3>办公室</h3>
+      <div class="chips">
+        {% for o in offices %}
+        <span class="chip">{{ o.name }} · {{ o.id }}</span>
+        {% endfor %}
+      </div>
+      <form method="post" action="/admin/d/{{ dept.id }}/offices" class="inline-form">
+        <input type="text" name="name" placeholder="新办公室名称" required>
+        <button type="submit">新增</button>
+      </form>
+    </div>
+    <div>
+      <h3>批量导入</h3>
+      <form method="post" action="/admin/d/{{ dept.id }}/people/import" enctype="multipart/form-data" class="inline-form">
+        <input type="file" name="file" accept=".csv,.xlsx,.xlsm" required>
+        <button type="submit">导入</button>
+      </form>
+      <p class="hint">表头：姓名、手机号、企业微信UserID、办公室；支持 CSV / XLSX。</p>
+    </div>
+  </div>
+
+  <form method="post" action="/admin/d/{{ dept.id }}/people" class="inline-form wrap">
+    <input type="text" name="name" placeholder="姓名" required>
+    <input type="text" name="phone" placeholder="手机号">
+    <input type="text" name="wecom_userid" placeholder="企微 UserID">
+    <select name="office_id" required>
+      <option value="">选择办公室</option>
+      {% for o in offices %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}
+    </select>
+    <button type="submit">新增人员</button>
+  </form>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>顺序</th><th>姓名</th><th>办公室</th><th>手机号</th><th>企微 UserID</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody>
+        {% for p in people %}
+        <tr>
+          <td>{{ p.sort_order }}</td>
+          <td>{{ p.name }}</td>
+          <td>{{ office_map[p.office_id].name if p.office_id else '—' }}</td>
+          <td>{{ p.phone or '—' }}</td>
+          <td>{{ p.wecom_userid or '—' }}</td>
+          <td>{% if p.active %}<span class="badge confirmed">在职</span>{% else %}<span class="badge cancelled">停用</span>{% endif %}</td>
+          <td class="nowrap">
+            <form method="post" action="/admin/d/{{ dept.id }}/people/{{ p.id }}/move" class="inline-form tight">
+              <select name="office_id">
+                {% for o in offices %}<option value="{{ o.id }}" {% if p.office_id == o.id %}selected{% endif %}>{{ o.name }}</option>{% endfor %}
+              </select>
+              <button class="mini" type="submit">调室</button>
+            </form>
+            <form method="post" action="/admin/d/{{ dept.id }}/people/{{ p.id }}/toggle" class="inline-form tight">
+              <button class="mini" type="submit">{{ '停用' if p.active else '启用' }}</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3>登记出差 / 请假</h3>
+  <form method="post" action="/admin/d/{{ dept.id }}/unavailable" class="inline-form wrap">
+    <select name="person_id">
+      <option value="">按人员（可选）</option>
+      {% for p in people if p.active %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+    </select>
+    <select name="office_id">
+      <option value="">或按办公室批量</option>
+      {% for o in offices %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}
+    </select>
+    <input type="date" name="start" required>
+    <input type="date" name="end" required>
+    <select name="kind">
+      <option value="trip">出差</option>
+      <option value="leave">请假</option>
+      <option value="other">其他</option>
+    </select>
+    <input type="text" name="note" placeholder="备注">
+    <label class="check"><input type="checkbox" name="reassign" checked> 自动重排受影响班次</label>
+    <button type="submit" class="primary">登记</button>
+  </form>
+  <p class="hint">出差被替的班次会为返岗人员生成优先补班额度；返岗后优先安排。</p>
+</section>
+
+<section id="calendar" class="card">
+  <h2>日历</h2>
+  <div class="toolbar">
+    <form method="post" action="/admin/d/{{ dept.id }}/calendar/range" class="inline-form">
+      <input type="date" name="start" required>
+      <input type="date" name="end" required>
+      <select name="day_type">
+        <option value="holiday">节假日</option>
+        <option value="work">调休上班 / 工作日</option>
+        <option value="rest">休息日</option>
+      </select>
+      <button type="submit">批量设置</button>
+    </form>
+    <form method="post" action="/admin/d/{{ dept.id }}/calendar/import" enctype="multipart/form-data" class="inline-form">
+      <input type="file" name="file" accept=".csv" required>
+      <button type="submit">导入日历 CSV</button>
+    </form>
+  </div>
+  <p class="hint">节假日默认不排值班，需要逐天点“开启值班”；休息日自动排值班；调休上班按工作日排值日。</p>
+  <div class="table-wrap calendar-wrap">
+    <table class="calendar">
+      <thead><tr><th>日期</th><th>类型</th><th>值班</th><th>设置</th></tr></thead>
+      <tbody>
+        {% for r in calendar_rows %}
+        <tr>
+          <td class="nowrap">{{ r.day }} <span class="muted">{{ r.weekday }}</span></td>
+          <td>{{ r.type_label }}</td>
+          <td>{% if r.type == 'rest' %}<span class="badge confirmed">自动</span>{% elif r.duty %}<span class="badge confirmed">值班</span>{% else %}<span class="muted">不排</span>{% endif %}</td>
+          <td class="nowrap">
+            <form method="post" action="/admin/d/{{ dept.id }}/calendar/set" class="inline-form tight">
+              <input type="hidden" name="day" value="{{ r.day }}">
+              <button class="mini" name="day_type" value="work">工作日</button>
+              <button class="mini" name="day_type" value="rest">休息日</button>
+              <button class="mini" name="day_type" value="holiday">节假日</button>
+            </form>
+            {% if r.type == 'holiday' %}
+            <form method="post" action="/admin/d/{{ dept.id }}/calendar/toggle-duty" class="inline-form tight">
+              <input type="hidden" name="day" value="{{ r.day }}">
+              <button class="mini" type="submit">{{ '关闭值班' if r.duty else '开启值班' }}</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="notify" class="card">
+  <h2>通知设置</h2>
+  <form method="post" action="/admin/d/{{ dept.id }}/settings">
+    <label>企业微信群机器人 Webhook
+      <input type="text" name="wecom_webhook" value="{{ dept.wecom_webhook }}" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...">
+    </label>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>类型</th><th>时点</th><th>渠道</th><th>开启</th><th>发送时间</th></tr></thead>
+        <tbody>
+          {% for p in policies %}
+          <tr>
+            <td>{{ '值班' if p.duty_type == 'duty' else '值日' }}</td>
+            <td>{{ '前一天 D-1' if p.stage == 'd1' else '当天 D0' }}</td>
+            <td>{{ '企业微信' if p.channel == 'wecom' else '短信' }}</td>
+            <td><input type="checkbox" name="enabled_{{ p.id }}" {% if p.enabled %}checked{% endif %}></td>
+            <td><input type="time" name="time_{{ p.id }}" value="{{ p.send_time }}"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <button class="primary" type="submit">保存通知设置</button>
+  </form>
+  <div class="toolbar top-gap">
+    <form method="post" action="/admin/d/{{ dept.id }}/test-webhook" class="inline-form">
+      <button type="submit">测试企微机器人</button>
+    </form>
+    <form method="post" action="/admin/d/{{ dept.id }}/test-sms" class="inline-form">
+      <input type="text" name="phone" placeholder="手机号" required>
+      <button type="submit">测试短信</button>
+    </form>
+  </div>
+  <p class="hint">短信默认关闭；值班 D-1 21:00 仅在未打开链接时补发。全局年度上限 200 条。</p>
+</section>
+
+<section id="ledger" class="card">
+  <h2>台账</h2>
+  <div class="grid-2">
+    <div>
+      <h3>出差 / 请假</h3>
+      {% if unavailable %}
+      <table>
+        <thead><tr><th>人员</th><th>区间</th><th>类型</th></tr></thead>
+        <tbody>
+          {% for u in unavailable %}
+          <tr>
+            <td>{{ person_map[u.person_id].name if u.person_id in person_map else u.person_id }}</td>
+            <td class="nowrap">{{ u.start_day }} ~ {{ u.end_day }}</td>
+            <td>{{ kind_labels.get(u.kind, u.kind) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<p class="muted">暂无登记。</p>{% endif %}
+    </div>
+    <div>
+      <h3>返岗优先额度</h3>
+      {% if credits %}
+      <table>
+        <thead><tr><th>人员</th><th>类型</th><th>剩余</th><th>过期</th></tr></thead>
+        <tbody>
+          {% for c in credits %}
+          <tr>
+            <td>{{ person_map[c.person_id].name if c.person_id in person_map else c.person_id }}</td>
+            <td>{{ '值班' if c.duty_type == 'duty' else '值日' }}</td>
+            <td>{{ c.remaining }}</td>
+            <td>{{ c.expires_at|day }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<p class="muted">暂无额度。</p>{% endif %}
+    </div>
+  </div>
+  <h3>换班待履约</h3>
+  {% if ious %}
+  <table>
+    <thead><tr><th>发起人</th><th>接手人</th><th>类型</th><th>状态</th><th>创建时间</th></tr></thead>
+    <tbody>
+      {% for i in ious %}
+      <tr>
+        <td>{{ person_map[i.from_person_id].name if i.from_person_id in person_map else i.from_person_id }}</td>
+        <td>{{ person_map[i.to_person_id].name if i.to_person_id in person_map else i.to_person_id }}</td>
+        <td>{{ '值班' if i.duty_type == 'duty' else '值日' }}</td>
+        <td>{{ i.status }}</td>
+        <td>{{ i.created_at|dt }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">暂无换班负债。</p>{% endif %}
+</section>
+{% endblock %}

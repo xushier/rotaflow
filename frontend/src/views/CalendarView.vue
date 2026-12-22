@@ -1,0 +1,719 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Upload } from '@element-plus/icons-vue'
+import {
+  fetchCalendar,
+  importCalendar,
+  resetCalendarDay,
+  setCalendarDay,
+  setCalendarRange,
+  toggleHolidayDuty,
+  type CalendarDayInfo,
+} from '@/api/admin'
+import { errorMessage } from '@/api/http'
+import { useAuthStore } from '@/stores/auth'
+import { useDeptPage } from '@/composables/useDeptPage'
+
+function toISO(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+const currentMonth = ref(new Date())
+const days = ref<CalendarDayInfo[]>([])
+const loading = ref(false)
+const importing = ref(false)
+const auth = useAuthStore()
+
+const dayMap = computed(() => {
+  const map = new Map<string, CalendarDayInfo>()
+  for (const item of days.value) map.set(item.day, item)
+  return map
+})
+
+function inCurrentMonth(day: string): boolean {
+  const [year, month] = day.split('-').map(Number)
+  return year === currentMonth.value.getFullYear() && month === currentMonth.value.getMonth() + 1
+}
+
+const monthItems = computed(() => days.value.filter((item) => inCurrentMonth(item.day)))
+
+const monthSummary = computed(() => {
+  const counts = { work: 0, rest: 0, holiday: 0, custom: 0 }
+  for (const item of monthItems.value) {
+    counts[item.day_type as 'work' | 'rest' | 'holiday'] += 1
+    if (item.overridden) counts.custom += 1
+  }
+  return counts
+})
+
+const overrides = computed(() => monthItems.value.filter((item) => item.overridden))
+
+function fetchRange(): { start: string; end: string } {
+  const year = currentMonth.value.getFullYear()
+  const month = currentMonth.value.getMonth()
+  const first = new Date(year, month, 1)
+  const start = new Date(first)
+  start.setDate(start.getDate() - 7)
+  const last = new Date(year, month + 1, 0)
+  const end = new Date(last)
+  end.setDate(end.getDate() + 7)
+  return { start: toISO(start), end: toISO(end) }
+}
+
+async function load(deptId: number) {
+  const range = fetchRange()
+  loading.value = true
+  try {
+    const data = await fetchCalendar(deptId, range.start, range.end)
+    days.value = data.items
+  } catch (error: any) {
+    if (error?.response?.status !== 401) {
+      ElMessage.error(errorMessage(error, '日历数据加载失败'))
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+const deptStore = useDeptPage(load)
+
+function reload() {
+  if (deptStore.currentId) load(deptStore.currentId)
+}
+
+watch(currentMonth, () => {
+  reload()
+})
+
+function info(day: string): CalendarDayInfo | undefined {
+  return dayMap.value.get(day)
+}
+
+function dayNum(day: string): number {
+  return Number(day.slice(8))
+}
+
+function tagType(dayType: string): 'success' | 'warning' | 'danger' {
+  if (dayType === 'rest') return 'warning'
+  if (dayType === 'holiday') return 'danger'
+  return 'success'
+}
+
+function sourceMark(item?: CalendarDayInfo): string {
+  if (!item || item.source_kind === 'system') return ''
+  if (item.source_kind === 'csv') return '导'
+  if (item.source_kind === 'builtin') return '内'
+  return '自'
+}
+
+function cellTip(day: string): string {
+  const current = info(day)
+  if (!current) return ''
+  const parts = [current.weekday, current.source]
+  if (current.overridden) parts.push(`默认 ${current.base_type_label}`)
+  return parts.join(' · ')
+}
+
+/* ---------- 单日设置 ---------- */
+const dayDialog = reactive({
+  visible: false,
+  submitting: false,
+  day: '',
+  weekday: '',
+  type: 'work',
+  holidayDuty: false,
+  source: '',
+  baseTypeLabel: '',
+  overridden: false,
+})
+
+function openDay(day: string) {
+  const current = info(day)
+  if (!current) return
+  dayDialog.day = day
+  dayDialog.weekday = current.weekday
+  dayDialog.type = current.day_type
+  dayDialog.holidayDuty = current.holiday_duty
+  dayDialog.source = current.source
+  dayDialog.baseTypeLabel = current.base_type_label
+  dayDialog.overridden = current.overridden
+  dayDialog.visible = true
+}
+
+async function submitDay() {
+  const deptId = deptStore.currentId
+  if (!deptId) return
+  dayDialog.submitting = true
+  try {
+    const before = info(dayDialog.day)
+    const result = await setCalendarDay(deptId, dayDialog.day, dayDialog.type)
+    let cancelled = result.cancelled
+    if (
+      dayDialog.type === 'holiday' &&
+      before &&
+      dayDialog.holidayDuty !== before.holiday_duty
+    ) {
+      const toggle = await toggleHolidayDuty(deptId, dayDialog.day)
+      cancelled += toggle.cancelled
+    }
+    ElMessage.success(
+      cancelled > 0
+        ? `已更新日历，取消 ${cancelled} 个不再适用的班次`
+        : '已更新日历',
+    )
+    dayDialog.visible = false
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '设置失败'))
+  } finally {
+    dayDialog.submitting = false
+  }
+}
+
+async function resetDay(day: string) {
+  const deptId = deptStore.currentId
+  if (!deptId) return
+  try {
+    const result = await resetCalendarDay(deptId, day)
+    ElMessage.success(
+      result.cancelled > 0
+        ? `已恢复默认，取消 ${result.cancelled} 个不再适用的班次`
+        : '已恢复默认',
+    )
+    dayDialog.visible = false
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '恢复默认失败'))
+  }
+}
+
+/* ---------- 批量设置 ---------- */
+const batch = reactive({
+  range: [] as string[],
+  type: 'rest',
+  submitting: false,
+})
+
+async function applyBatch() {
+  const deptId = deptStore.currentId
+  if (!deptId) return
+  if (!batch.range || batch.range.length !== 2) {
+    ElMessage.warning('请选择日期范围')
+    return
+  }
+  batch.submitting = true
+  try {
+    const result = await setCalendarRange(deptId, batch.range[0], batch.range[1], batch.type)
+    ElMessage.success(
+      result.cancelled > 0
+        ? `已设置 ${result.days} 天，取消 ${result.cancelled} 个不再适用的班次`
+        : `已设置 ${result.days} 天`,
+    )
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '批量设置失败'))
+  } finally {
+    batch.submitting = false
+  }
+}
+
+/* ---------- 导入日历 ---------- */
+async function handleImport(options: { file: File }) {
+  const deptId = deptStore.currentId
+  if (!deptId) return
+  importing.value = true
+  try {
+    const result = await importCalendar(deptId, options.file)
+    ElMessage.success(
+      `导入完成：${result.imported} 天，跳过 ${result.skipped} 行，取消 ${result.cancelled} 个班次`,
+    )
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '导入失败'))
+  } finally {
+    importing.value = false
+  }
+}
+
+const typeOptions = [
+  { value: 'work', label: '工作日' },
+  { value: 'rest', label: '休息日' },
+  { value: 'holiday', label: '节假日' },
+]
+</script>
+
+<template>
+  <div>
+    <div class="page-head">
+      <div>
+        <h1>日历设置</h1>
+        <p>工作日排值日（每办公室 1 人），休息日排值班（每日 1 人），节假日需单独开启值班。</p>
+      </div>
+      <div v-if="auth.canEdit" class="page-actions">
+        <el-upload
+          :show-file-list="false"
+          accept=".csv"
+          :http-request="handleImport"
+          :disabled="importing"
+        >
+          <el-button :icon="Upload" :loading="importing">导入日历 CSV</el-button>
+        </el-upload>
+      </div>
+    </div>
+
+    <div class="panel card">
+      <div class="legend">
+        <el-tag type="success" effect="light" size="small" round>工作日 · 值日</el-tag>
+        <el-tag type="warning" effect="light" size="small" round>休息日 · 值班</el-tag>
+        <el-tag type="danger" effect="light" size="small" round>节假日 · 需开启值班</el-tag>
+        <span class="legend-stats">
+          本月：工作日 {{ monthSummary.work }} 天 · 休息日 {{ monthSummary.rest }} 天 ·
+          节假日 {{ monthSummary.holiday }} 天 · 自定义 {{ monthSummary.custom }} 天
+        </span>
+        <div class="legend-tip">
+          <span class="tip-sample">自</span>
+          实心标签为系统默认日历（周末推断 / 全局日历）；虚线标签表示覆盖了默认规则，右上角「自 / 导 / 内」分别对应手工或批量、CSV 导入、内置示例，点击日期可查看原类型。
+        </div>
+      </div>
+
+      <div v-loading="loading" class="calendar-wrap">
+        <el-calendar v-model="currentMonth">
+          <template #date-cell="{ data }">
+            <div
+              class="cal-cell"
+              :class="{
+                'is-out': !inCurrentMonth(data.day),
+                'is-custom': info(data.day)?.overridden,
+                'is-readonly': !auth.canEdit,
+              }"
+              :title="cellTip(data.day)"
+              @click.stop="auth.canEdit && openDay(data.day)"
+            >
+              <div class="cal-head">
+                <span class="cal-num">{{ dayNum(data.day) }}</span>
+                <span
+                  v-if="sourceMark(info(data.day))"
+                  class="cal-source"
+                  :title="info(data.day)?.source"
+                >
+                  {{ sourceMark(info(data.day)) }}
+                </span>
+              </div>
+              <div v-if="info(data.day)" class="cal-tags">
+                <el-tag
+                  :type="tagType(info(data.day)!.day_type)"
+                  size="small"
+                  effect="light"
+                  round
+                  class="cal-type-tag"
+                  :class="{ 'is-custom': info(data.day)!.source_kind !== 'system' }"
+                >
+                  {{ info(data.day)!.day_type_label }}
+                </el-tag>
+              </div>
+              <div class="cal-marks">
+                <span v-if="info(data.day)?.is_work" class="mark clean">值日</span>
+                <span
+                  v-if="info(data.day)?.is_duty && !info(data.day)?.holiday_duty"
+                  class="mark duty"
+                >
+                  值班
+                </span>
+                <span
+                  v-if="info(data.day)?.holiday_duty"
+                  class="mark extra"
+                  title="节假日已开启值班"
+                >
+                  值班
+                </span>
+              </div>
+            </div>
+          </template>
+        </el-calendar>
+      </div>
+    </div>
+
+    <div v-if="auth.canEdit" class="panel card batch-card">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">批量设置</div>
+          <div class="panel-sub">用于春节、国庆等连续假期，或整段调休。</div>
+        </div>
+      </div>
+      <div class="panel-body">
+        <el-form inline class="batch-form" @submit.prevent="applyBatch">
+          <el-form-item label="日期范围">
+            <el-date-picker
+              v-model="batch.range"
+              type="daterange"
+              range-separator="至"
+              start-placeholder="开始日期"
+              end-placeholder="结束日期"
+              value-format="YYYY-MM-DD"
+              :clearable="false"
+              class="batch-range"
+            />
+          </el-form-item>
+          <el-form-item label="类型">
+            <el-select v-model="batch.type" class="batch-type">
+              <el-option
+                v-for="option in typeOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" plain :loading="batch.submitting" @click="applyBatch">
+              应用
+            </el-button>
+          </el-form-item>
+        </el-form>
+      </div>
+    </div>
+
+    <div class="panel card overrides-card">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">本月自定义日期</div>
+          <div class="panel-sub">手工或导入的日期会覆盖默认规则，可恢复为默认。</div>
+        </div>
+        <span class="faint">{{ overrides.length }} 天</span>
+      </div>
+      <el-table :data="overrides" empty-text="本月没有自定义日期" style="width: 100%">
+        <el-table-column label="日期" width="130">
+          <template #default="{ row }">{{ row.day }} {{ row.weekday }}</template>
+        </el-table-column>
+        <el-table-column label="默认类型" width="100">
+          <template #default="{ row }">
+            <span class="faint">{{ row.base_type_label }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="当前类型" width="100">
+          <template #default="{ row }">
+            <el-tag :type="tagType(row.day_type)" effect="light" size="small">
+              {{ row.day_type_label }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="来源" width="120" prop="source" />
+        <el-table-column label="备注" min-width="160">
+          <template #default="{ row }">
+            <span :class="{ faint: !row.note }">{{ row.note || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          v-if="auth.canEdit"
+          label="操作"
+          width="120"
+          align="right"
+          fixed="right"
+          class-name="action-cell"
+        >
+          <template #default="{ row }">
+            <div class="action-buttons">
+              <el-button size="small" type="primary" plain @click="resetDay(row.day)">
+                恢复默认
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <el-dialog
+      v-model="dayDialog.visible"
+      :title="`设置 ${dayDialog.day}（${dayDialog.weekday}）`"
+      width="min(440px, calc(100vw - 32px))"
+    >
+      <el-form label-width="96px" @submit.prevent="submitDay">
+        <el-form-item label="日期类型">
+          <el-radio-group v-model="dayDialog.type">
+            <el-radio-button value="work">工作日</el-radio-button>
+            <el-radio-button value="rest">休息日</el-radio-button>
+            <el-radio-button value="holiday">节假日</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="dayDialog.type === 'holiday'" label="安排值班">
+          <el-switch v-model="dayDialog.holidayDuty" />
+          <span class="form-tip">开启后当天生成值班班次</span>
+        </el-form-item>
+        <el-form-item v-if="dayDialog.overridden" label="默认类型">
+          <span class="muted">{{ dayDialog.baseTypeLabel }}</span>
+        </el-form-item>
+        <el-form-item label="当前来源">
+          <span class="muted">{{ dayDialog.source }}</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button
+          v-if="dayDialog.overridden"
+          type="danger"
+          plain
+          class="reset-btn"
+          @click="resetDay(dayDialog.day)"
+        >
+          恢复默认
+        </el-button>
+        <el-button @click="dayDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="dayDialog.submitting" @click="submitDay">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.legend-stats {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.legend-tip {
+  width: 100%;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  line-height: 1.7;
+}
+
+.tip-sample {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border: 1px dashed var(--brand);
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--brand);
+  vertical-align: 1px;
+}
+
+.calendar-wrap {
+  padding: 8px 14px 16px;
+}
+
+.calendar-wrap :deep(.el-calendar__header) {
+  padding: 12px 4px;
+  border-bottom: 0;
+}
+
+.calendar-wrap :deep(.el-calendar__title) {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.calendar-wrap :deep(.el-calendar__body) {
+  padding: 0;
+}
+
+.calendar-wrap :deep(.el-calendar-table thead th) {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-weight: 500;
+  padding: 8px 0;
+}
+
+.calendar-wrap :deep(.el-calendar-table td) {
+  border-color: var(--line-soft);
+}
+
+.calendar-wrap :deep(.el-calendar-table td.is-selected) {
+  background: var(--brand-soft);
+}
+
+.calendar-wrap :deep(.el-calendar-day) {
+  height: 92px;
+  padding: 6px 8px;
+}
+
+.cal-cell {
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  border-radius: 6px;
+  outline: none;
+}
+
+.cal-cell.is-readonly {
+  cursor: default;
+}
+
+.cal-cell:hover {
+  background: #f8fafc;
+}
+
+.cal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cal-num {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.is-out .cal-num,
+.is-out .cal-tags,
+.is-out .cal-marks {
+  opacity: 0.4;
+}
+
+.cal-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  gap: 4px;
+}
+
+.cal-cell :deep(.cal-type-tag.is-custom) {
+  border-style: dashed;
+  background: transparent;
+}
+
+.cal-source {
+  margin-left: auto;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 2px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.cal-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: auto;
+}
+
+.mark {
+  font-size: 11px;
+  line-height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+}
+
+.mark.clean {
+  color: #047857;
+  background: #ecfdf5;
+}
+
+.mark.duty {
+  color: #b45309;
+  background: #fffbeb;
+}
+
+.mark.extra {
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.batch-card {
+  margin-top: 16px;
+}
+
+.overrides-card {
+  margin-top: 16px;
+}
+
+.batch-form :deep(.el-form-item) {
+  margin-bottom: 0;
+  margin-right: 16px;
+}
+
+.batch-range {
+  width: 260px;
+}
+
+.batch-type {
+  width: 120px;
+}
+
+.form-tip {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.reset-btn {
+  margin-right: auto;
+}
+
+@media (max-width: 767px) {
+  .legend {
+    padding: 12px 14px;
+  }
+
+  .legend-stats {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .calendar-wrap {
+    padding: 4px 6px 12px;
+  }
+
+  .calendar-wrap :deep(.el-calendar-day) {
+    height: 76px;
+    padding: 4px;
+  }
+
+  .cal-tags {
+    display: none;
+  }
+
+  .mark {
+    font-size: 10px;
+    padding: 0 3px;
+  }
+
+  .batch-form :deep(.el-form-item) {
+    width: 100%;
+    margin-right: 0;
+    display: block;
+    margin-bottom: 12px;
+  }
+
+  .batch-form :deep(.el-form-item__label) {
+    display: block;
+    padding: 0 0 4px;
+    line-height: 1.4;
+    text-align: left;
+  }
+
+  .batch-form :deep(.el-form-item__content) {
+    margin-left: 0;
+  }
+
+  .batch-range,
+  .batch-type {
+    width: 100%;
+  }
+}
+</style>
