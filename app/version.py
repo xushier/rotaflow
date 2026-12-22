@@ -7,10 +7,18 @@
 
 from __future__ import annotations
 
-VERSION = "1.1.2"
+VERSION = "1.1.3"
 
 # 新版本在前；date 为发布日期，items 为面向使用者的变更说明
 CHANGELOG: list[dict] = [
+    {
+        "version": "1.1.3",
+        "date": "2026-12-22",
+        "items": [
+            "通知设置中企业微信群机器人与短信额度改为左右等宽",
+            "人员弹窗补充企微 UserID 的获取位置提示",
+        ],
+    },
     {
         "version": "1.1.2",
         "date": "2026-12-22",

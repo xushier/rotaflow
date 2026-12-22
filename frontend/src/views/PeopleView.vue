@@ -532,6 +532,7 @@ const kindOptions = [
         </el-form-item>
         <el-form-item label="企微 UserID">
           <el-input v-model="personDialog.wecom_userid" placeholder="用于群机器人 @ 提醒" maxlength="60" />
+          <HelpTip text="企业微信管理后台 → 通讯录 → 成员详情里的「账号」；群机器人 @ 提醒使用。" />
         </el-form-item>
       </el-form>
       <template #footer>
