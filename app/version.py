@@ -7,10 +7,17 @@
 
 from __future__ import annotations
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 # 新版本在前；date 为发布日期，items 为面向使用者的变更说明
 CHANGELOG: list[dict] = [
+    {
+        "version": "1.1.1",
+        "date": "2026-12-22",
+        "items": [
+            "修复容器 / 生产部署仍进入旧版管理界面的问题，管理端统一由新版单页应用提供",
+        ],
+    },
     {
         "version": "1.1.0",
         "date": "2026-12-21",

@@ -4,15 +4,14 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from .config import settings
 from .db import init_db
 from .routers import (
-    admin,
     api_admin,
     api_app,
     api_calendar,
@@ -70,12 +69,7 @@ if (_dist_dir / "logo.svg").exists():
 
 @app.exception_handler(AuthRedirect)
 async def auth_redirect(request, exc):  # noqa: ARG001
-    return RedirectResponse("/admin/login", status_code=303)
-
-
-@app.get("/")
-def index():
-    return RedirectResponse("/admin")
+    return RedirectResponse("/login", status_code=303)
 
 
 @app.get("/healthz")
@@ -83,8 +77,6 @@ def healthz():
     return {"ok": True}
 
 
-app.include_router(admin.public)
-app.include_router(admin.router)
 app.include_router(api_admin.router)
 app.include_router(api_people.router)
 app.include_router(api_calendar.router)
@@ -95,3 +87,38 @@ app.include_router(api_app.public)
 app.include_router(api_app.admin)
 app.include_router(api_users.router)
 app.include_router(h5.router)
+
+# 管理端为新版 Vue 单页应用：所有页面路由都回落到 dist/index.html，
+# 旧的 Jinja 管理页面（/admin/*）仅保留跳转，避免部署后仍进入旧版界面。
+_SPA_INDEX = _dist_dir / "index.html"
+_RESERVED_PREFIXES = ("api/", "assets/", "static/")
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    if _SPA_INDEX.exists():
+        return FileResponse(_SPA_INDEX)
+    return HTMLResponse(
+        "<h1>管理端尚未构建</h1><p>请在 frontend 目录执行 npm run build，或使用官方镜像。</p>",
+        status_code=503,
+    )
+
+
+@app.get("/admin", include_in_schema=False)
+@app.get("/admin/login", include_in_schema=False)
+def legacy_admin():
+    return RedirectResponse("/", status_code=303)
+
+
+@app.get("/admin/{path:path}", include_in_schema=False)
+def legacy_admin_path(path: str):  # noqa: ARG001
+    return RedirectResponse("/", status_code=303)
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def spa_fallback(path: str):
+    if path.startswith(_RESERVED_PREFIXES):
+        raise HTTPException(status_code=404)
+    if _SPA_INDEX.exists():
+        return FileResponse(_SPA_INDEX)
+    raise HTTPException(status_code=404)
