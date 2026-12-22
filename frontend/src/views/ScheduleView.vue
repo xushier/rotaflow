@@ -256,7 +256,7 @@ function initial(name: string): string {
       <div>
         <h1>
           排班表
-          <HelpTip text="值班每日 1 人；值日按办公室轮转；周六与已开启值班的节假日生成班次。" />
+          <HelpTip text="值班每日 1 人；周六与已开启值班的节假日排班；值日按办公室轮转，安排在周六与假期后第一天。" />
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">

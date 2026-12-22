@@ -27,7 +27,7 @@ from .notify import schedule_notices
 
 DEFAULT_POLICIES = [
     (DUTY, "d1", "wecom", True, "20:00"),
-    (DUTY, "d1", "sms", True, "21:00"),
+    (DUTY, "d1", "sms", False, "21:00"),
     (DUTY, "d0", "wecom", True, "08:00"),
     (DUTY, "d0", "sms", False, "08:00"),
     (CLEAN, "d1", "wecom", True, "19:00"),

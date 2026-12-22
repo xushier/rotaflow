@@ -118,6 +118,7 @@ const quota = computed(
 const stats = computed(
   () => data.value?.notice_stats ?? { pending: 0, sent: 0, failed: 0, skipped: 0 },
 )
+const smsAvailable = computed(() => data.value?.sms_available ?? false)
 
 const statCards = computed(() => [
   { label: '待发送', value: stats.value.pending ?? 0 },
@@ -288,7 +289,7 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
           <div class="panel-title">
             短信额度
             <HelpTip
-              text="通道与密钥在下方「短信通道配置」中设置，未设置的项回退到 .env；仅对未确认的提醒发送。"
+              text="短信需企业资质，未配置时短信策略默认关闭；通道与密钥在下方「短信通道配置」中设置。"
             />
           </div>
           <el-tag type="info" effect="plain" size="small">{{ quota.year }} 年</el-tag>
@@ -310,11 +311,25 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
             <el-tag type="info" effect="plain" size="small">{{ quota.provider }}</el-tag>
           </div>
           <div v-if="auth.canEdit" class="quota-test">
-            <el-input v-model="phone" placeholder="输入手机号发送测试短信" maxlength="20">
+            <el-input
+              v-model="phone"
+              placeholder="输入手机号发送测试短信"
+              maxlength="20"
+              :disabled="!smsAvailable"
+            >
               <template #append>
-                <el-button :loading="testingSms" @click="handleTestSms">发送测试</el-button>
+                <el-button
+                  :loading="testingSms"
+                  :disabled="!smsAvailable"
+                  @click="handleTestSms"
+                >
+                  发送测试
+                </el-button>
               </template>
             </el-input>
+            <div v-if="!smsAvailable" class="sms-hint">
+              短信通道未开通：阿里云 / 腾讯云发短信需要企业资质，配置完整后自动可用。
+            </div>
           </div>
         </div>
       </div>
@@ -325,7 +340,7 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
         <div>
           <div class="panel-title">
             短信通道配置
-            <HelpTip text="页面配置优先于 .env；密钥保存后不回显，留空表示保持原值；通道填 mock 时只写日志。" />
+            <HelpTip text="阿里云 / 腾讯云短信需要企业资质；配置齐全后短信策略才可启用。密钥保存后不回显，留空表示保持原值。" />
           </div>
         </div>
         <div class="panel-head-actions">
@@ -494,7 +509,7 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
         <div>
           <div class="panel-title">
             提醒策略
-            <HelpTip text="前一天与当天各可配置一次；短信默认仅在前一天发送。" />
+            <HelpTip text="前一天与当天各可配置一次；短信需企业资质，未开通时短信策略强制关闭。" />
           </div>
         </div>
       </div>      <el-table v-loading="loading" :data="data?.policies ?? []" style="width: 100%">
@@ -541,14 +556,20 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
             <el-switch
               v-model="policies.find((item) => item.id === row.id)!.enabled"
               size="small"
-              :disabled="!auth.canEdit"
+              :disabled="!auth.canEdit || (row.channel === 'sms' && !smsAvailable)"
             />
           </template>
         </el-table-column>
         <el-table-column label="说明" min-width="200">
           <template #default="{ row }">
             <span class="faint">
-              {{ row.stage === 'd1' ? '提前一天提醒，便于预知排班' : '当天提醒，作为最后确认' }}
+              {{
+                row.channel === 'sms' && !smsAvailable
+                  ? '短信未开通（需企业资质），暂不可启用'
+                  : row.stage === 'd1'
+                    ? '提前一天提醒，便于预知排班'
+                    : '当天提醒，作为最后确认'
+              }}
             </span>
           </template>
         </el-table-column>

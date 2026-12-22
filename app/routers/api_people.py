@@ -16,6 +16,8 @@ from ..models import (
     Person,
     PersonUnavailable,
     PriorityCredit,
+    Rotation,
+    RotationMember,
     Slot,
 )
 from ..services.importers import import_people_rows, rows_from_file
@@ -49,6 +51,10 @@ class PersonPatch(BaseModel):
 
 class OfficeIn(BaseModel):
     name: str
+
+
+class ReorderIn(BaseModel):
+    ids: list[int] = []
 
 
 class UnavailableIn(BaseModel):
@@ -239,6 +245,52 @@ def create_person(dept_id: int, payload: PersonIn, db: Session = Depends(get_db)
     ensure_rotations(db, dept_id)
     db.commit()
     return {"ok": True, "id": person.id}
+
+
+@router.post(
+    "/departments/{dept_id}/people/reorder",
+    dependencies=[Depends(require_editor)],
+)
+def reorder_people(dept_id: int, payload: ReorderIn, db: Session = Depends(get_db)):
+    """按给定顺序重置人员轮转顺序（值日/值班均按此顺序轮转）。"""
+    _department(db, dept_id)
+    if not payload.ids:
+        raise HTTPException(status_code=400, detail="请提供人员顺序")
+    if len(payload.ids) != len(set(payload.ids)):
+        raise HTTPException(status_code=400, detail="人员顺序存在重复")
+
+    people = db.scalars(select(Person).where(Person.department_id == dept_id)).all()
+    by_id = {person.id: person for person in people}
+    unknown = [pid for pid in payload.ids if pid not in by_id]
+    if unknown:
+        raise HTTPException(status_code=400, detail="所选人员不属于该部门")
+
+    # 未出现在顺序列表中的人员保持原有顺序，排在最后
+    rest = sorted(
+        (person for person in people if person.id not in set(payload.ids)),
+        key=lambda person: (person.sort_order, person.id),
+    )
+    ordered = [by_id[pid] for pid in payload.ids] + rest
+    order_map: dict[int, int] = {}
+    for index, person in enumerate(ordered, start=1):
+        person.sort_order = index * 10
+        order_map[person.id] = person.sort_order
+
+    rotation_ids = db.scalars(
+        select(Rotation.id).where(Rotation.department_id == dept_id)
+    ).all()
+    if rotation_ids:
+        members = db.scalars(
+            select(RotationMember).where(
+                RotationMember.rotation_id.in_(rotation_ids),
+                RotationMember.person_id.in_(list(order_map)),
+            )
+        ).all()
+        for member in members:
+            member.sort_order = order_map[member.person_id]
+
+    db.commit()
+    return {"ok": True}
 
 
 @router.patch("/people/{person_id}", dependencies=[Depends(require_editor)])

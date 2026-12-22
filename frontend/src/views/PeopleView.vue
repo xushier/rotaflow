@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search, Upload } from '@element-plus/icons-vue'
+import { Plus, Search, Upload, ArrowUp, ArrowDown } from '@element-plus/icons-vue'
 import {
   createOffice,
   createPerson,
   createUnavailable,
   fetchPeople,
   importPeople,
+  reorderPeople,
   updatePerson,
   type PeopleResponse,
   type PersonRow,
@@ -87,6 +88,37 @@ function reload() {
 
 function initial(name: string): string {
   return name ? name.slice(0, 1) : '?'
+}
+
+/* ---------- 轮转顺序 ---------- */
+const orderIndex = computed(() => {
+  const map = new Map<number, number>()
+  items.value.forEach((person, index) => map.set(person.id, index + 1))
+  return map
+})
+
+const reordering = ref(false)
+
+async function movePerson(row: PersonRow, delta: number) {
+  const deptId = deptStore.currentId
+  if (!deptId || reordering.value) return
+  const list = filtered.value
+  const index = list.findIndex((person) => person.id === row.id)
+  const neighbor = list[index + delta]
+  if (index < 0 || !neighbor) return
+  const ids = items.value.map((person) => person.id)
+  const a = ids.indexOf(row.id)
+  const b = ids.indexOf(neighbor.id)
+  ;[ids[a], ids[b]] = [ids[b], ids[a]]
+  reordering.value = true
+  try {
+    await reorderPeople(deptId, ids)
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '调整顺序失败'))
+  } finally {
+    reordering.value = false
+  }
 }
 
 /* ---------- 新增 / 编辑人员 ---------- */
@@ -379,6 +411,11 @@ const kindOptions = [
                   </div>
                 </template>
               </el-table-column>
+              <el-table-column label="轮转序" width="76" align="center">
+                <template #default="{ row }">
+                  <span class="order-no">{{ orderIndex.get(row.id) }}</span>
+                </template>
+              </el-table-column>
               <el-table-column label="办公室" width="120">
                 <template #default="{ row }">
                   <el-tag v-if="row.office_name" type="info" effect="plain" size="small">
@@ -418,13 +455,29 @@ const kindOptions = [
               <el-table-column
                 v-if="auth.canEdit"
                 label="操作"
-                width="96"
+                width="150"
                 align="right"
                 fixed="right"
                 class-name="action-cell"
               >
-                <template #default="{ row }">
+                <template #default="{ row, $index }">
                   <div class="action-buttons">
+                    <el-button
+                      size="small"
+                      text
+                      :icon="ArrowUp"
+                      :disabled="$index === 0 || reordering"
+                      title="上移"
+                      @click="movePerson(row, -1)"
+                    />
+                    <el-button
+                      size="small"
+                      text
+                      :icon="ArrowDown"
+                      :disabled="$index === filtered.length - 1 || reordering"
+                      title="下移"
+                      @click="movePerson(row, 1)"
+                    />
                     <el-button size="small" type="primary" plain @click="openEditPerson(row)">
                       编辑
                     </el-button>
@@ -756,6 +809,20 @@ const kindOptions = [
   color: var(--text-muted);
   margin: 4px 0 10px;
   padding-top: 4px;
+}
+
+.order-no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-soft, #f1f5f9);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 767px) {

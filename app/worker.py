@@ -12,7 +12,7 @@ from .db import SessionLocal
 from .models import Department, Slot
 from .services.actions import auto_accept_due, revert_expired_handoffs
 from .services.notify import process_notices
-from .services.planning import generate_slots
+from .services.planning import generate_slots, sync_calendar_days
 
 logger = logging.getLogger("duty.worker")
 
@@ -31,6 +31,8 @@ def ensure_horizon(db: Session) -> int:
             )
         )
         if last_day is not None and last_day >= end:
+            # 排班已覆盖到期末，但仍按最新日历规则回收不合规班次
+            sync_calendar_days(db, dept.id, today, end)
             continue
         stats = generate_slots(db, dept.id, today, end)
         created += stats["created"]

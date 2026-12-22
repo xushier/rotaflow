@@ -259,6 +259,12 @@ export function updatePerson(personId: number, payload: PersonPatchPayload) {
     .then((res) => res.data)
 }
 
+export function reorderPeople(deptId: number, ids: number[]) {
+  return http
+    .post<{ ok: boolean }>(`/api/admin/departments/${deptId}/people/reorder`, { ids })
+    .then((res) => res.data)
+}
+
 export function createOffice(deptId: number, name: string) {
   return http
     .post<{ ok: boolean; id: number }>(`/api/admin/departments/${deptId}/offices`, { name })
@@ -301,6 +307,7 @@ export interface CalendarDayInfo {
   note: string
   overridden: boolean
   is_work: boolean
+  is_clean: boolean
   is_duty: boolean
   holiday_duty: boolean
 }
@@ -420,6 +427,7 @@ export interface NotifyResponse {
   wecom_configured: boolean
   handoff_confirm_minutes: number
   policies: NotifyPolicy[]
+  sms_available: boolean
   quota: {
     year: number
     total_limit: number

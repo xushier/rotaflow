@@ -23,6 +23,7 @@ from ..models import (
 from ..services.notify import DEFAULT_NOTIFY_TEMPLATES
 from ..services.notify import TEMPLATE_LABELS
 from ..services.notify import TEMPLATE_VARIABLES
+from ..services.notify import sms_available
 from ..services.notify import sms_config
 from ..services.notify import test_sms as send_test_sms
 from ..services.notify import test_webhook as send_test_webhook
@@ -159,6 +160,8 @@ def notify_settings(dept_id: int, db: Session = Depends(get_db)):
         ),
     )
 
+    sms_ok = sms_available(db)
+
     status_rows = db.execute(
         select(Notice.status, func.count())
         .join(Assignment, Assignment.id == Notice.assignment_id)
@@ -218,12 +221,14 @@ def notify_settings(dept_id: int, db: Session = Depends(get_db)):
                 "stage_label": STAGE_LABELS.get(policy.stage, policy.stage),
                 "channel": policy.channel,
                 "channel_label": CHANNEL_LABELS.get(policy.channel, policy.channel),
-                "enabled": policy.enabled,
+                "enabled": policy.enabled
+                and (policy.channel != "sms" or sms_ok),
                 "send_time": policy.send_time,
             }
             for policy in policies
         ],
         "quota": _quota_state(db),
+        "sms_available": sms_ok,
         "notice_stats": stats,
         "recent": recent,
         "templates": _template_state(db, dept_id),
@@ -250,7 +255,9 @@ def save_notify_settings(
         policy = policies.get(item.id)
         if policy is None:
             continue
-        policy.enabled = item.enabled
+        policy.enabled = item.enabled and (
+            policy.channel != "sms" or sms_available(db)
+        )
         if TIME_PATTERN.match(item.send_time):
             policy.send_time = item.send_time
 

@@ -23,9 +23,10 @@ class CalendarResolver:
 
     def __init__(self, db: Session, department_id: int, start: date, end: date):
         self.department_id = department_id
+        # 向前多取 14 天，便于判断「假期后的第一个工作日」
         rows = db.scalars(
             select(CalendarDay).where(
-                CalendarDay.day >= start,
+                CalendarDay.day >= start - timedelta(days=14),
                 CalendarDay.day <= end,
                 (CalendarDay.department_id == department_id)
                 | (CalendarDay.department_id.is_(None)),
@@ -66,7 +67,22 @@ class CalendarResolver:
         return False
 
     def is_clean(self, day: date) -> bool:
-        return self.day_type(day) == "work"
+        """值日：仅在周六与假期后的第一个工作日安排。"""
+        kind = self.day_type(day)
+        if kind == "rest":
+            return day.weekday() == 5
+        if kind != "work":
+            return False
+        # 向前回溯（跳过休息日），确认是否紧接假期
+        cursor = day - timedelta(days=1)
+        for _ in range(14):
+            prev = self.day_type(cursor)
+            if prev == "holiday":
+                return True
+            if prev == "work":
+                return False
+            cursor -= timedelta(days=1)
+        return False
 
 
 def set_day_type(

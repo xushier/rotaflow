@@ -154,6 +154,7 @@ def calendar_view(
                 "note": source_row.note if source_row else "",
                 "overridden": row is not None,
                 "is_work": day_type == "work",
+                "is_clean": resolver.is_clean(day),
                 "is_duty": resolver.is_duty(day),
                 "holiday_duty": day in duty_days,
             }

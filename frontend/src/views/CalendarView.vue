@@ -253,7 +253,7 @@ const typeOptions = [
       <div>
         <h1>
           日历设置
-          <HelpTip text="工作日排值日；休息日仅在周六排值班；节假日需单独开启值班。" />
+          <HelpTip text="周六排值班与值日；假期后第一天排值日；节假日需单独开启值班。" />
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
@@ -270,8 +270,8 @@ const typeOptions = [
 
     <div class="panel card">
       <div class="legend">
-        <el-tag type="success" effect="light" size="small" round>工作日 · 值日</el-tag>
-        <el-tag type="warning" effect="light" size="small" round>周六 · 值班</el-tag>
+        <el-tag type="success" effect="light" size="small" round>工作日 · 无班次</el-tag>
+        <el-tag type="warning" effect="light" size="small" round>周六 · 值班 + 值日</el-tag>
         <el-tag type="danger" effect="light" size="small" round>节假日 · 需开启值班</el-tag>
         <span class="legend-stats">
           本月：工作日 {{ monthSummary.work }} 天 · 休息日 {{ monthSummary.rest }} 天 ·
@@ -318,7 +318,7 @@ const typeOptions = [
                 </el-tag>
               </div>
               <div class="cal-marks">
-                <span v-if="info(data.day)?.is_work" class="mark clean">值日</span>
+                <span v-if="info(data.day)?.is_clean" class="mark clean">值日</span>
                 <span
                   v-if="info(data.day)?.is_duty && !info(data.day)?.holiday_duty"
                   class="mark duty"

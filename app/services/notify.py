@@ -166,8 +166,11 @@ def schedule_notices(
             NotifyPolicy.duty_type == slot.duty_type,
         )
     ).all()
+    sms_ok = sms_available(db)
     for policy in policies:
         if not policy.enabled:
+            continue
+        if policy.channel == "sms" and not sms_ok:
             continue
         offset = 1 if policy.stage == "d1" else 0
         try:
@@ -255,6 +258,34 @@ def sms_config(db: Session) -> dict[str, str]:
             row.tencent_region if row else "", settings.tencent_region
         ),
     }
+
+
+def sms_available(db: Session) -> bool:
+    """短信通道是否可用：需配置阿里云/腾讯云的企业资质、签名与模板。"""
+    cfg = sms_config(db)
+    providers = {cfg["provider"], cfg["backup"]}
+    if "aliyun" in providers and all(
+        cfg[key]
+        for key in (
+            "aliyun_access_key_id",
+            "aliyun_access_key_secret",
+            "aliyun_sign_name",
+            "aliyun_template_code",
+        )
+    ):
+        return True
+    if "tencent" in providers and all(
+        cfg[key]
+        for key in (
+            "tencent_secret_id",
+            "tencent_secret_key",
+            "tencent_sms_app_id",
+            "tencent_sign_name",
+            "tencent_template_id",
+        )
+    ):
+        return True
+    return False
 
 
 def _percent_encode(value: str) -> str:
@@ -399,6 +430,8 @@ def _mock_sms(phone: str, params: dict[str, str]) -> tuple[bool, str]:
 def _send_sms(
     db: Session, phone: str, params: dict[str, str]
 ) -> tuple[bool, str]:
+    if not sms_available(db):
+        return False, "短信通道未启用（需企业短信资质）"
     cfg = sms_config(db)
     providers = [p for p in (cfg["provider"], cfg["backup"]) if p]
     if not providers:
@@ -451,6 +484,10 @@ def process_notices(db: Session, limit: int = 50) -> int:
             continue
 
         if notice.channel == "sms":
+            if not sms_available(db):
+                notice.status = "skipped"
+                notice.error = "短信通道未启用"
+                continue
             if assignment.link_opened_at:
                 notice.status = "skipped"
                 notice.error = "用户已打开链接"
