@@ -23,7 +23,7 @@ class CalendarResolver:
 
     def __init__(self, db: Session, department_id: int, start: date, end: date):
         self.department_id = department_id
-        # 向前多取 14 天，便于判断「假期后的第一个工作日」
+        # 向前多取 14 天，便于判断「前一天是否为休息日 / 假期」
         rows = db.scalars(
             select(CalendarDay).where(
                 CalendarDay.day >= start - timedelta(days=14),
@@ -59,30 +59,20 @@ class CalendarResolver:
     def is_duty(self, day: date) -> bool:
         kind = self.day_type(day)
         if kind == "rest":
-            # 周末默认只在周六安排值班，周日不排班；
-            # 工作日被手工标记为休息日时仍然安排值班
+            # 周末默认只在周六安排值班；调休上班的周六按工作日处理，不排值班
             return day.weekday() != 6
         if kind == "holiday":
+            # 假期期间的值班需在日历上手动开启
             return day in self.duty_days
         return False
 
     def is_clean(self, day: date) -> bool:
-        """值日：仅在周六与假期后的第一个工作日安排。"""
-        kind = self.day_type(day)
-        if kind == "rest":
-            return day.weekday() == 5
-        if kind != "work":
+        """值日：每周第一个工作日（通常周一），遇假期则顺延到假期后第一个工作日。"""
+        if self.day_type(day) != "work":
             return False
-        # 向前回溯（跳过休息日），确认是否紧接假期
-        cursor = day - timedelta(days=1)
-        for _ in range(14):
-            prev = self.day_type(cursor)
-            if prev == "holiday":
-                return True
-            if prev == "work":
-                return False
-            cursor -= timedelta(days=1)
-        return False
+        if day.weekday() == 0:
+            return True
+        return self.day_type(day - timedelta(days=1)) != "work"
 
 
 def set_day_type(

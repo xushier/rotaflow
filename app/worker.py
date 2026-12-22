@@ -4,15 +4,15 @@ import logging
 from datetime import date, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import now, settings
 from .db import SessionLocal
-from .models import Department, Slot
+from .models import Department
 from .services.actions import auto_accept_due, revert_expired_handoffs
 from .services.notify import process_notices
-from .services.planning import generate_slots, sync_calendar_days
+from .services.planning import generate_slots
 
 logger = logging.getLogger("duty.worker")
 
@@ -20,20 +20,11 @@ _last_plan_day: date | None = None
 
 
 def ensure_horizon(db: Session) -> int:
-    """补齐未来排班，避免管理员忘记点“生成排班”导致断档。"""
+    """补齐未来排班，并按最新日历规则回收不合规班次。"""
     today = now().date()
     end = today + timedelta(days=settings.plan_horizon_days)
     created = 0
     for dept in db.scalars(select(Department).order_by(Department.id)).all():
-        last_day = db.scalar(
-            select(func.max(Slot.day)).where(
-                Slot.department_id == dept.id, Slot.day >= today
-            )
-        )
-        if last_day is not None and last_day >= end:
-            # 排班已覆盖到期末，但仍按最新日历规则回收不合规班次
-            sync_calendar_days(db, dept.id, today, end)
-            continue
         stats = generate_slots(db, dept.id, today, end)
         created += stats["created"]
     if created:

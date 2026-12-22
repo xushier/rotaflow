@@ -253,7 +253,7 @@ const typeOptions = [
       <div>
         <h1>
           日历设置
-          <HelpTip text="周六排值班与值日；假期后第一天排值日；节假日需单独开启值班。" />
+          <HelpTip text="值日为每周第一个工作日（通常周一），遇假期顺延为假期后第一个工作日；周六值班，调休上班的周六不排；节假日值班需手动开启。" />
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
@@ -270,9 +270,10 @@ const typeOptions = [
 
     <div class="panel card">
       <div class="legend">
-        <el-tag type="success" effect="light" size="small" round>工作日 · 无班次</el-tag>
-        <el-tag type="warning" effect="light" size="small" round>周六 · 值班 + 值日</el-tag>
+        <el-tag type="success" effect="light" size="small" round>工作日</el-tag>
+        <el-tag type="warning" effect="light" size="small" round>周六 · 值班</el-tag>
         <el-tag type="danger" effect="light" size="small" round>节假日 · 需开启值班</el-tag>
+        <span class="legend-note">值日：每周首个工作日 / 假期后首日</span>
         <span class="legend-stats">
           本月：工作日 {{ monthSummary.work }} 天 · 休息日 {{ monthSummary.rest }} 天 ·
           节假日 {{ monthSummary.holiday }} 天 · 自定义 {{ monthSummary.custom }} 天
@@ -491,13 +492,29 @@ const typeOptions = [
   color: var(--text-muted);
 }
 
+.legend-note {
+  font-size: 12.5px;
+  color: var(--text-faint);
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+
 .calendar-wrap {
   padding: 8px 14px 16px;
 }
 
+.calendar-wrap :deep(.el-calendar) {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
 .calendar-wrap :deep(.el-calendar__header) {
-  padding: 12px 4px;
-  border-bottom: 0;
+  padding: 10px 14px;
+  background: var(--soft-bg);
+  border-bottom: 1px solid var(--line);
 }
 
 .calendar-wrap :deep(.el-calendar__title) {
@@ -509,19 +526,49 @@ const typeOptions = [
   padding: 0;
 }
 
+.calendar-wrap :deep(.el-calendar-table) {
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
 .calendar-wrap :deep(.el-calendar-table thead th) {
   font-size: 12.5px;
   color: var(--text-muted);
-  font-weight: 500;
-  padding: 8px 0;
+  font-weight: 600;
+  padding: 9px 0;
+  background: var(--table-head);
+  border: 1px solid var(--line);
 }
 
 .calendar-wrap :deep(.el-calendar-table td) {
-  border-color: var(--line-soft);
+  border: 1px solid var(--line);
+  background: var(--card);
+  vertical-align: top;
+}
+
+/* 周六（值班日）淡琥珀底，周日淡灰底，一眼区分周末 */
+.calendar-wrap :deep(.el-calendar-table tbody td:nth-child(6)) {
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.calendar-wrap :deep(.el-calendar-table tbody td:nth-child(7)) {
+  background: rgba(100, 116, 139, 0.08);
+}
+
+/* 非本月日期压暗，明确当前月份范围 */
+.calendar-wrap :deep(.el-calendar-table td.prev-month),
+.calendar-wrap :deep(.el-calendar-table td.next-month) {
+  background: var(--soft-bg);
+}
+
+.calendar-wrap :deep(.el-calendar-table td.prev-month .el-calendar-day),
+.calendar-wrap :deep(.el-calendar-table td.next-month .el-calendar-day) {
+  opacity: 0.55;
 }
 
 .calendar-wrap :deep(.el-calendar-table td.is-selected) {
   background: var(--brand-soft);
+  box-shadow: inset 0 0 0 2px var(--brand);
 }
 
 .calendar-wrap :deep(.el-calendar-day) {
@@ -546,7 +593,7 @@ const typeOptions = [
 }
 
 .cal-cell:hover {
-  background: #f8fafc;
+  background: var(--hover-bg);
 }
 
 .cal-head {
