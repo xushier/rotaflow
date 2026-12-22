@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Lock, User } from '@element-plus/icons-vue'
+import HelpTip from '@/components/HelpTip.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/api/http'
@@ -60,8 +61,10 @@ async function submit() {
         </div>
       </div>
 
-      <h1 class="login-title">登录管理后台</h1>
-      <p class="login-desc">请使用管理员分配的账号登录，不同角色拥有不同操作权限。</p>
+      <h1 class="login-title">
+        登录管理后台
+        <HelpTip text="账号由管理员在「系统设置」中分配，不同角色权限不同。" />
+      </h1>
 
       <el-form @submit.prevent="submit">
         <el-input
@@ -100,7 +103,7 @@ async function submit() {
 
       <p class="login-foot">
         <template v-if="app.version">v{{ app.version }} · </template>
-        {{ app.developer || '管理员' }} · 账号由管理员在“系统设置”中维护
+        {{ app.developer || '管理员' }}
       </p>
     </div>
   </div>
@@ -154,17 +157,13 @@ async function submit() {
 }
 
 .login-title {
-  margin: 26px 0 0;
+  margin: 26px 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 20px;
   font-weight: 600;
   letter-spacing: 0.2px;
-}
-
-.login-desc {
-  margin: 6px 0 18px;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  line-height: 1.6;
 }
 
 .pwd-input {

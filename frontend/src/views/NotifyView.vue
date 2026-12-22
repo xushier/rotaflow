@@ -12,6 +12,7 @@ import {
   type SmsSettingsPayload,
 } from '@/api/admin'
 import { errorMessage } from '@/api/http'
+import HelpTip from '@/components/HelpTip.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useDeptPage } from '@/composables/useDeptPage'
 
@@ -232,8 +233,10 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
   <div>
     <div class="page-head">
       <div>
-        <h1>通知设置</h1>
-        <p>配置企业微信群机器人与短信提醒策略。短信按年度总量控制，超出后自动停止发送。</p>
+        <h1>
+          通知设置
+          <HelpTip text="配置企业微信与短信提醒；短信按年度额度控制，超出后停止发送。" />
+        </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
         <el-button type="primary" :loading="saving" @click="handleSave">保存设置</el-button>
@@ -251,8 +254,10 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
       <div class="panel card">
         <div class="panel-head">
           <div>
-            <div class="panel-title">企业微信群机器人</div>
-            <div class="panel-sub">未配置时回退到全局环境变量，两者都为空则只写日志不实际发送。</div>
+            <div class="panel-title">
+              企业微信群机器人
+              <HelpTip text="未配置时回退到环境变量；两者都为空则只写日志不实际发送。" />
+            </div>
           </div>
           <el-tag
             :type="data?.wecom_configured ? 'success' : 'info'"
@@ -280,7 +285,12 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
 
       <div class="panel card">
         <div class="panel-head">
-          <div class="panel-title">短信额度</div>
+          <div class="panel-title">
+            短信额度
+            <HelpTip
+              text="通道与密钥在下方「短信通道配置」中设置，未设置的项回退到 .env；仅对未确认的提醒发送。"
+            />
+          </div>
           <el-tag type="info" effect="plain" size="small">{{ quota.year }} 年</el-tag>
         </div>
         <div class="panel-body">
@@ -299,9 +309,6 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
             <span>发送通道</span>
             <el-tag type="info" effect="plain" size="small">{{ quota.provider }}</el-tag>
           </div>
-          <div class="hint sms-hint">
-            通道与密钥可在下方「短信通道配置」中设置，未设置的项回退到服务端 .env。
-          </div>
           <div v-if="auth.canEdit" class="quota-test">
             <el-input v-model="phone" placeholder="输入手机号发送测试短信" maxlength="20">
               <template #append>
@@ -309,7 +316,6 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
               </template>
             </el-input>
           </div>
-          <div class="hint">短信仅在有未打开链接且未确认时发送，避免重复扣减额度。</div>
         </div>
       </div>
     </div>
@@ -317,9 +323,9 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
     <div v-if="auth.isAdmin" class="panel card sms-card">
       <div class="panel-head">
         <div>
-          <div class="panel-title">短信通道配置</div>
-          <div class="panel-sub">
-            页面配置优先于服务端 .env，留空的项回退到环境变量；密钥保存后不再回显，留空表示保持原值。
+          <div class="panel-title">
+            短信通道配置
+            <HelpTip text="页面配置优先于 .env；密钥保存后不回显，留空表示保持原值；通道填 mock 时只写日志。" />
           </div>
         </div>
         <div class="panel-head-actions">
@@ -433,18 +439,15 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
             </div>
           </div>
         </div>
-        <div class="hint">
-          通道填 mock 时只写日志不实际发送；腾讯云地域留空默认 ap-guangzhou。配置保存后立即对后续通知生效。
-        </div>
       </div>
     </div>
 
     <div class="panel card template-card">
       <div class="panel-head">
         <div>
-          <div class="panel-title">通知文案模板</div>
-          <div class="panel-sub">
-            企业微信消息内容，按部门保存；留空或恢复默认即使用内置模板。
+          <div class="panel-title">
+            通知文案模板
+            <HelpTip text="按部门保存；留空使用内置模板。短信正文由云厂商审核模板决定，仅传姓名、日期、类型、链接。" />
           </div>
         </div>
         <el-tag type="info" effect="plain" size="small">企业微信</el-tag>
@@ -483,17 +486,16 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
             {{ '{' + name + '}' }}
           </code>
         </div>
-        <div class="hint">
-          短信正文由阿里云 / 腾讯云已审核模板决定，系统只传入姓名、日期、类型、链接四个变量；短信文案需在云厂商控制台修改。
-        </div>
       </div>
     </div>
 
     <div class="panel card policy-card">
       <div class="panel-head">
         <div>
-          <div class="panel-title">提醒策略</div>
-          <div class="panel-sub">前一天与当天各可配置一次，短信默认仅在前一天发送。</div>
+          <div class="panel-title">
+            提醒策略
+            <HelpTip text="前一天与当天各可配置一次；短信默认仅在前一天发送。" />
+          </div>
         </div>
       </div>      <el-table v-loading="loading" :data="data?.policies ?? []" style="width: 100%">
         <el-table-column label="班次类型" width="110">
@@ -556,8 +558,10 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
     <div class="panel card recent-card">
       <div class="panel-head">
         <div>
-          <div class="panel-title">最近通知</div>
-          <div class="panel-sub">展示最近 8 条发送记录，完整记录见操作台账。</div>
+          <div class="panel-title">
+            最近通知
+            <HelpTip text="展示最近 8 条发送记录，完整记录见操作台账。" />
+          </div>
         </div>
       </div>
       <el-table :data="recent" empty-text="暂无通知记录" style="width: 100%">

@@ -13,6 +13,7 @@ import {
   type PersonRow,
 } from '@/api/admin'
 import { errorMessage } from '@/api/http'
+import HelpTip from '@/components/HelpTip.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useDeptPage } from '@/composables/useDeptPage'
 
@@ -309,8 +310,10 @@ const kindOptions = [
   <div>
     <div class="page-head">
       <div>
-        <h1>人员管理</h1>
-        <p>维护人员与所属办公室。导入支持 CSV / Excel，表头包含姓名、办公室，可选手机号、企业微信 UserID。</p>
+        <h1>
+          人员管理
+          <HelpTip text="维护人员与所属办公室；支持 CSV / Excel 导入。" />
+        </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
         <el-button :icon="Plus" plain @click="openOfficeDialog">新增办公室</el-button>
@@ -434,7 +437,10 @@ const kindOptions = [
 
         <el-tab-pane label="出差与返岗额度" name="leave">
           <div class="toolbar">
-            <span class="muted">登记出差 / 请假的起止日期，可选择重排受影响班次。</span>
+            <div class="toolbar-left">
+              <span class="muted">出差 / 请假登记</span>
+              <HelpTip text="登记后可不排受影响班次，并可自动重排；出差返岗会生成优先额度。" />
+            </div>
             <el-button
               v-if="auth.canEdit"
               type="primary"
@@ -621,7 +627,7 @@ const kindOptions = [
         </el-form-item>
         <el-form-item label="重排班次">
           <el-switch v-model="leaveDialog.reassign" />
-          <span class="form-tip">开启后自动为受影响班次重新找人，出差人员获得返岗优先额度</span>
+          <HelpTip text="自动为受影响班次重新找人；出差人员获得返岗优先额度。" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -751,13 +757,6 @@ const kindOptions = [
   padding-top: 4px;
 }
 
-.form-tip {
-  margin-left: 10px;
-  font-size: 12px;
-  color: var(--text-faint);
-  line-height: 1.5;
-}
-
 @media (max-width: 767px) {
   .panel-tabs {
     padding: 0 14px;
@@ -778,11 +777,6 @@ const kindOptions = [
 
   .person-main {
     flex-wrap: wrap;
-  }
-
-  .form-tip {
-    display: block;
-    margin: 6px 0 0;
   }
 }
 </style>

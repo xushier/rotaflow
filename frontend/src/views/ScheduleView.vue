@@ -12,6 +12,7 @@ import {
   type ScheduleResponse,
 } from '@/api/admin'
 import { errorMessage } from '@/api/http'
+import HelpTip from '@/components/HelpTip.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useDepartmentStore } from '@/stores/department'
 
@@ -253,8 +254,10 @@ function initial(name: string): string {
   <div>
     <div class="page-head">
       <div>
-        <h1>排班表</h1>
-        <p>值班每日 1 人；值日按办公室独立轮转。周六与节假日按日历规则生成。</p>
+        <h1>
+          排班表
+          <HelpTip text="值班每日 1 人；值日按办公室轮转；周六与已开启值班的节假日生成班次。" />
+        </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
         <el-button type="primary" :loading="generating" @click="handleGenerate">生成排班</el-button>

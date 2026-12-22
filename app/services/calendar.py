@@ -58,7 +58,9 @@ class CalendarResolver:
     def is_duty(self, day: date) -> bool:
         kind = self.day_type(day)
         if kind == "rest":
-            return True
+            # 周末默认只在周六安排值班，周日不排班；
+            # 工作日被手工标记为休息日时仍然安排值班
+            return day.weekday() != 6
         if kind == "holiday":
             return day in self.duty_days
         return False

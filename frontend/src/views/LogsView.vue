@@ -8,6 +8,7 @@ import {
   type NoticeLogResponse,
 } from '@/api/admin'
 import { errorMessage } from '@/api/http'
+import HelpTip from '@/components/HelpTip.vue'
 import { useDeptPage } from '@/composables/useDeptPage'
 
 const PAGE_SIZE = 20
@@ -156,8 +157,10 @@ function noticeTagType(status: string): 'success' | 'warning' | 'info' | 'danger
   <div>
     <div class="page-head">
       <div>
-        <h1>操作台账</h1>
-        <p>按班次日期查询人员确认、调整、换班与通知发送记录，用于追溯与对账。</p>
+        <h1>
+          操作台账
+          <HelpTip text="按班次日期查询确认、调整、换班与通知记录，用于追溯与对账。" />
+        </h1>
       </div>
     </div>
 

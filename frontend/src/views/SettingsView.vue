@@ -11,6 +11,7 @@ import {
   type UserRow,
 } from '@/api/admin'
 import { errorMessage } from '@/api/http'
+import HelpTip from '@/components/HelpTip.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { THEME_COLORS, useThemeStore, type ThemeMode } from '@/stores/theme'
@@ -69,15 +70,6 @@ const roleTagType: Record<string, 'primary' | 'success' | 'info' | 'warning' | '
   editor: 'success',
   viewer: 'info',
 }
-
-const roleHints = [
-  {
-    role: '管理员',
-    text: '全部权限：业务操作、软件名称与副标题、用户与角色管理。',
-  },
-  { role: '编辑', text: '可执行业务操作：生成与调整排班、人员、日历、通知设置。' },
-  { role: '只读', text: '仅可查看各页面数据，不能执行任何修改操作。' },
-]
 
 async function loadUsers() {
   usersLoading.value = true
@@ -192,8 +184,10 @@ async function removeUser(row: UserRow) {
   <div>
     <div class="page-head">
       <div>
-        <h1>系统设置</h1>
-        <p>个性化外观、软件名称与副标题，以及多用户角色权限管理。</p>
+        <h1>
+          系统设置
+          <HelpTip text="外观、软件名称与多用户角色权限。" />
+        </h1>
       </div>
     </div>
 
@@ -202,8 +196,10 @@ async function removeUser(row: UserRow) {
         <el-tab-pane label="外观" name="appearance">
           <div class="section">
             <div class="section-head">
-              <h3>显示模式</h3>
-              <p>亮色、暗色或跟随系统外观，选择后立即生效并保存在本机。</p>
+              <h3>
+                显示模式
+                <HelpTip text="立即生效并保存在本机。" />
+              </h3>
             </div>
             <div class="mode-grid">
               <button
@@ -225,8 +221,10 @@ async function removeUser(row: UserRow) {
 
           <div class="section">
             <div class="section-head">
-              <h3>主题色</h3>
-              <p>选择一种主题色，按钮、菜单选中态与图表强调色会同步更新。</p>
+              <h3>
+                主题色
+                <HelpTip text="按钮、菜单选中态与图表强调色会同步更新。" />
+              </h3>
             </div>
             <div class="theme-grid">
               <button
@@ -250,8 +248,10 @@ async function removeUser(row: UserRow) {
         <el-tab-pane label="基本信息" name="basic">
           <div class="section basic-section">
             <div class="section-head">
-              <h3>软件名称</h3>
-              <p>会同步展示在侧边栏、登录页与浏览器标签标题中。</p>
+              <h3>
+                软件名称
+                <HelpTip text="同步展示在侧边栏、登录页与浏览器标题。" />
+              </h3>
             </div>
             <el-form label-width="88px" class="basic-form">
               <el-form-item label="软件名称">
@@ -274,7 +274,7 @@ async function removeUser(row: UserRow) {
               </el-form-item>
               <el-form-item label="当前版本">
                 <el-tag effect="plain">v{{ app.version || '—' }}</el-tag>
-                <span class="faint form-hint">版本号统一维护，修改需发布新版本</span>
+                <HelpTip text="版本号统一维护，随版本发布更新。" />
               </el-form-item>
               <el-form-item v-if="auth.isAdmin">
                 <el-button type="primary" :loading="savingInfo" @click="saveInfo">
@@ -296,19 +296,14 @@ async function removeUser(row: UserRow) {
           <div class="section">
             <div class="section-head users-head">
               <div>
-                <h3>用户管理</h3>
-                <p>新增账号并分配角色；删除与停用操作会立即生效。</p>
+                <h3>
+                  用户管理
+                  <HelpTip text="管理员：全部权限；编辑：业务操作；只读：仅查看。" />
+                </h3>
               </div>
               <el-button type="primary" :icon="Plus" @click="openCreateUser">
                 新增用户
               </el-button>
-            </div>
-
-            <div class="role-hints">
-              <div v-for="hint in roleHints" :key="hint.role" class="role-hint">
-                <b>{{ hint.role }}</b>
-                <span>{{ hint.text }}</span>
-              </div>
             </div>
 
             <el-table v-loading="usersLoading" :data="users" style="width: 100%">
@@ -565,30 +560,6 @@ async function removeUser(row: UserRow) {
   gap: 12px;
 }
 
-.role-hints {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 16px;
-}
-
-.role-hint {
-  padding: 10px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: var(--soft-bg);
-  font-size: 12px;
-  color: var(--text-muted);
-  line-height: 1.6;
-}
-
-.role-hint b {
-  display: block;
-  margin-bottom: 2px;
-  color: var(--text);
-  font-size: 12.5px;
-}
-
 .user-cell {
   display: flex;
   align-items: center;
@@ -630,10 +601,6 @@ async function removeUser(row: UserRow) {
 
 @media (max-width: 767px) {
   .mode-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .role-hints {
     grid-template-columns: minmax(0, 1fr);
   }
 

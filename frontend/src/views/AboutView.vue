@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
+import HelpTip from '@/components/HelpTip.vue'
 import { useAppStore } from '@/stores/app'
 
 const app = useAppStore()
@@ -13,8 +14,10 @@ onMounted(() => {
   <div>
     <div class="page-head">
       <div>
-        <h1>关于</h1>
-        <p>版本信息、开发者与更新日志。版本号统一来源于服务端，发布新版本时同步更新。</p>
+        <h1>
+          关于
+          <HelpTip text="版本信息、开发者与更新日志。" />
+        </h1>
       </div>
     </div>
 
@@ -59,13 +62,21 @@ onMounted(() => {
 
       <div class="panel card info-card">
         <div class="card-head">
-          <h3>版本维护</h3>
+          <h3>
+            版本维护
+            <HelpTip text="发版时同步更新版本号与更新日志，保证各处版本一致。" />
+          </h3>
         </div>
-        <p class="tip-text">
-          发布新版本时，需要同时更新版本号与更新日志，确保关于页、侧边栏、
-          登录页展示一致的版本信息。
-        </p>
-        <p class="tip-path">版本号唯一来源：app/version.py · frontend/package.json</p>
+        <div class="info-list">
+          <div class="info-row">
+            <span>版本号来源</span>
+            <b>app/version.py</b>
+          </div>
+          <div class="info-row">
+            <span>前端版本</span>
+            <b>frontend/package.json</b>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -194,22 +205,6 @@ onMounted(() => {
 .info-row b {
   color: var(--text);
   font-weight: 500;
-}
-
-.tip-text {
-  margin: 0 0 10px;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  line-height: 1.7;
-}
-
-.tip-path {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--soft-bg);
-  font-size: 11.5px;
-  color: var(--text-faint);
 }
 
 .changelog {

@@ -12,6 +12,7 @@ import {
   type CalendarDayInfo,
 } from '@/api/admin'
 import { errorMessage } from '@/api/http'
+import HelpTip from '@/components/HelpTip.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useDeptPage } from '@/composables/useDeptPage'
 
@@ -250,8 +251,10 @@ const typeOptions = [
   <div>
     <div class="page-head">
       <div>
-        <h1>日历设置</h1>
-        <p>工作日排值日（每办公室 1 人），休息日排值班（每日 1 人），节假日需单独开启值班。</p>
+        <h1>
+          日历设置
+          <HelpTip text="工作日排值日；休息日仅在周六排值班；节假日需单独开启值班。" />
+        </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
         <el-upload
@@ -268,16 +271,15 @@ const typeOptions = [
     <div class="panel card">
       <div class="legend">
         <el-tag type="success" effect="light" size="small" round>工作日 · 值日</el-tag>
-        <el-tag type="warning" effect="light" size="small" round>休息日 · 值班</el-tag>
+        <el-tag type="warning" effect="light" size="small" round>周六 · 值班</el-tag>
         <el-tag type="danger" effect="light" size="small" round>节假日 · 需开启值班</el-tag>
         <span class="legend-stats">
           本月：工作日 {{ monthSummary.work }} 天 · 休息日 {{ monthSummary.rest }} 天 ·
           节假日 {{ monthSummary.holiday }} 天 · 自定义 {{ monthSummary.custom }} 天
         </span>
-        <div class="legend-tip">
-          <span class="tip-sample">自</span>
-          实心标签为系统默认日历（周末推断 / 全局日历）；虚线标签表示覆盖了默认规则，右上角「自 / 导 / 内」分别对应手工或批量、CSV 导入、内置示例，点击日期可查看原类型。
-        </div>
+        <HelpTip
+          text="虚线标签表示已覆盖默认规则；右上角「自 / 导 / 内」分别代表手工设置、CSV 导入、内置示例。"
+        />
       </div>
 
       <div v-loading="loading" class="calendar-wrap">
@@ -340,8 +342,10 @@ const typeOptions = [
     <div v-if="auth.canEdit" class="panel card batch-card">
       <div class="panel-head">
         <div>
-          <div class="panel-title">批量设置</div>
-          <div class="panel-sub">用于春节、国庆等连续假期，或整段调休。</div>
+          <div class="panel-title">
+            批量设置
+            <HelpTip text="用于春节、国庆等连续假期，或整段调休。" />
+          </div>
         </div>
       </div>
       <div class="panel-body">
@@ -380,8 +384,10 @@ const typeOptions = [
     <div class="panel card overrides-card">
       <div class="panel-head">
         <div>
-          <div class="panel-title">本月自定义日期</div>
-          <div class="panel-sub">手工或导入的日期会覆盖默认规则，可恢复为默认。</div>
+          <div class="panel-title">
+            本月自定义日期
+            <HelpTip text="手工或导入的日期会覆盖默认规则，可恢复为默认。" />
+          </div>
         </div>
         <span class="faint">{{ overrides.length }} 天</span>
       </div>
@@ -441,7 +447,7 @@ const typeOptions = [
         </el-form-item>
         <el-form-item v-if="dayDialog.type === 'holiday'" label="安排值班">
           <el-switch v-model="dayDialog.holidayDuty" />
-          <span class="form-tip">开启后当天生成值班班次</span>
+          <HelpTip text="开启后当天生成值班班次。" />
         </el-form-item>
         <el-form-item v-if="dayDialog.overridden" label="默认类型">
           <span class="muted">{{ dayDialog.baseTypeLabel }}</span>
@@ -483,25 +489,6 @@ const typeOptions = [
   margin-left: auto;
   font-size: 12.5px;
   color: var(--text-muted);
-}
-
-.legend-tip {
-  width: 100%;
-  font-size: 11.5px;
-  color: var(--text-faint);
-  line-height: 1.7;
-}
-
-.tip-sample {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 0 5px;
-  border: 1px dashed var(--brand);
-  border-radius: 4px;
-  font-size: 10.5px;
-  line-height: 16px;
-  color: var(--brand);
-  vertical-align: 1px;
 }
 
 .calendar-wrap {
@@ -653,12 +640,6 @@ const typeOptions = [
 
 .batch-type {
   width: 120px;
-}
-
-.form-tip {
-  margin-left: 10px;
-  font-size: 12px;
-  color: var(--text-faint);
 }
 
 .reset-btn {

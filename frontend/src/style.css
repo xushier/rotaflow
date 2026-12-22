@@ -13,9 +13,9 @@
   --table-head: #fafbfc;
   --hover-bg: #f4f5f7;
   --soft-bg: #f8fafc;
-  --text: #111827;
-  --text-muted: #6b7280;
-  --text-faint: #9ca3af;
+  --text: #0f172a;
+  --text-muted: #4b5563;
+  --text-faint: #64748b;
   --radius: 10px;
   --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04);
   --dropdown-active-bg: #eff6ff;
@@ -31,9 +31,9 @@
   --el-color-primary-light-9: #e9effd;
   --el-color-primary-dark-2: #1e4fbc;
   --el-border-radius-base: 8px;
-  --el-font-size-base: 13.5px;
-  --el-text-color-primary: #111827;
-  --el-text-color-regular: #4b5563;
+  --el-font-size-base: 14px;
+  --el-text-color-primary: #0f172a;
+  --el-text-color-regular: #374151;
   --el-border-color: #e5e7eb;
   --el-border-color-light: #eef0f3;
 }
@@ -46,9 +46,9 @@ html.dark {
   --table-head: #1a212b;
   --hover-bg: #1d2531;
   --soft-bg: #1a212b;
-  --text: #e6eaf2;
-  --text-muted: #98a1b3;
-  --text-faint: #6b7484;
+  --text: #eef2f9;
+  --text-muted: #b9c2d0;
+  --text-faint: #8b95a7;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
   --dropdown-active-bg: #1c2b45;
   --dropdown-active-text: #8fb0ff;
@@ -93,9 +93,12 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: 'Microsoft YaHei UI', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 14px;
-  -webkit-font-smoothing: antialiased;
+  line-height: 1.6;
+  letter-spacing: 0.01em;
+  -webkit-font-smoothing: subpixel-antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 a {
@@ -122,6 +125,9 @@ a {
 
 .page-head h1 {
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 20px;
   font-weight: 600;
   letter-spacing: 0.2px;
@@ -129,9 +135,22 @@ a {
 
 .page-head p {
   margin: 6px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-muted);
   line-height: 1.6;
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.card-head h3,
+.section-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* ---------- Element Plus 细节微调 ---------- */
@@ -145,7 +164,7 @@ a {
 }
 
 .el-table {
-  font-size: 13px;
+  font-size: 13.5px;
   --el-table-border-color: var(--line-soft);
   --el-table-header-bg-color: var(--table-head);
   --el-table-row-hover-bg-color: var(--hover-bg);
@@ -156,8 +175,8 @@ a {
 }
 
 .el-table th.el-table__cell {
-  font-weight: 500;
-  font-size: 12.5px;
+  font-weight: 600;
+  font-size: 13px;
   color: var(--text-muted);
   height: 42px;
 }
@@ -254,7 +273,7 @@ a {
 
 .panel-sub {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text-muted);
   line-height: 1.6;
 }
@@ -557,6 +576,34 @@ html.dark .cal-cell:hover {
 /* 移动端侧栏抽屉 */
 .side-drawer .el-drawer__body {
   padding: 0;
+}
+
+/* ---------- 说明提示：圆形问号 + 悬停 tooltip ---------- */
+.help-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 15px;
+  color: var(--text-faint);
+  cursor: help;
+  outline: none;
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
+.help-tip:hover,
+.help-tip:focus-visible {
+  color: var(--brand);
+}
+
+.help-tooltip.el-popper {
+  max-width: 260px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  border-radius: 8px;
 }
 
 
