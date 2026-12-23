@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, Delete, Edit, Monitor, Moon, Plus, Sunny } from '@element-plus/icons-vue'
+import { Check, Delete, Edit, Monitor, Moon, Plus, Refresh, Sunny } from '@element-plus/icons-vue'
 import {
   createUser,
+  deleteDepartment,
   deleteUser,
   fetchUsers,
   updateUser,
+  type Department,
   type SelectOption,
   type UserRow,
 } from '@/api/admin'
@@ -14,10 +16,12 @@ import { errorMessage } from '@/api/http'
 import HelpTip from '@/components/HelpTip.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import { useDepartmentStore } from '@/stores/department'
 import { THEME_COLORS, useThemeStore, type ThemeMode } from '@/stores/theme'
 
 const app = useAppStore()
 const auth = useAuthStore()
+const deptStore = useDepartmentStore()
 const theme = useThemeStore()
 
 const activeTab = ref('appearance')
@@ -39,7 +43,10 @@ function syncInfoForm() {
 onMounted(async () => {
   await app.load()
   syncInfoForm()
-  if (auth.isAdmin) await loadUsers()
+  if (auth.isAdmin) {
+    await loadUsers()
+    await loadDepartments()
+  }
 })
 
 async function saveInfo() {
@@ -176,6 +183,44 @@ async function removeUser(row: UserRow) {
     await loadUsers()
   } catch (error) {
     ElMessage.error(errorMessage(error, '删除失败'))
+  }
+}
+
+/* ---------- 部门管理 ---------- */
+const deptLoading = ref(false)
+const departments = computed(() => deptStore.items)
+
+async function loadDepartments() {
+  deptLoading.value = true
+  try {
+    await deptStore.load()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '部门列表加载失败'))
+  } finally {
+    deptLoading.value = false
+  }
+}
+
+async function removeDepartment(row: Department) {
+  if (row.people_count > 0 || row.office_count > 0) {
+    ElMessage.warning('部门内还有人员或办公室，请先清空后再删除')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定删除部门“${row.name}”吗？该部门的日历设置、通知策略等配置将一并删除，且无法恢复。`,
+      '删除部门',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteDepartment(row.id)
+    ElMessage.success(`已删除部门：${row.name}`)
+    await loadDepartments()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '删除部门失败'))
   }
 }
 </script>
@@ -360,6 +405,58 @@ async function removeUser(row: UserRow) {
                       删除
                     </el-button>
                   </div>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane v-if="auth.isAdmin" label="部门管理" name="departments">
+          <div class="section">
+            <div class="section-head users-head">
+              <div>
+                <h3>
+                  部门管理
+                  <HelpTip text="仅空部门（无人员、无办公室、无排班）可删除，删除后不可恢复。" />
+                </h3>
+              </div>
+              <el-button
+                :icon="Refresh"
+                plain
+                :loading="deptLoading"
+                @click="loadDepartments"
+              >
+                刷新
+              </el-button>
+            </div>
+
+            <el-table
+              v-loading="deptLoading"
+              :data="departments"
+              empty-text="暂无部门"
+              style="width: 100%"
+            >
+              <el-table-column label="部门" min-width="160" prop="name" />
+              <el-table-column label="在职人员" width="100" align="center">
+                <template #default="{ row }">{{ row.people_count }}</template>
+              </el-table-column>
+              <el-table-column label="办公室" width="90" align="center">
+                <template #default="{ row }">{{ row.office_count }}</template>
+              </el-table-column>
+              <el-table-column label="未来班次" width="100" align="center">
+                <template #default="{ row }">{{ row.upcoming }}</template>
+              </el-table-column>
+              <el-table-column label="操作" width="110" fixed="right" class-name="action-cell">
+                <template #default="{ row }">
+                  <el-button
+                    size="small"
+                    type="danger"
+                    plain
+                    :icon="Delete"
+                    @click="removeDepartment(row)"
+                  >
+                    删除
+                  </el-button>
                 </template>
               </el-table-column>
             </el-table>

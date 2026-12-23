@@ -122,6 +122,12 @@ export function createDepartment(name: string) {
     .then((res) => res.data)
 }
 
+export function deleteDepartment(deptId: number) {
+  return http
+    .delete<{ ok: boolean }>(`/api/admin/departments/${deptId}`)
+    .then((res) => res.data)
+}
+
 export function fetchSchedule(deptId: number, query: ScheduleQuery) {
   // 后端对空字符串的 office_id 会校验失败，未选择的筛选项直接不传
   const params: Record<string, string | number> = {
@@ -265,6 +271,12 @@ export function updatePerson(personId: number, payload: PersonPatchPayload) {
     .then((res) => res.data)
 }
 
+export function deletePerson(personId: number) {
+  return http
+    .delete<{ ok: boolean }>(`/api/admin/people/${personId}`)
+    .then((res) => res.data)
+}
+
 export function reorderPeople(deptId: number, ids: number[]) {
   return http
     .post<{ ok: boolean }>(`/api/admin/departments/${deptId}/people/reorder`, { ids })
@@ -274,6 +286,12 @@ export function reorderPeople(deptId: number, ids: number[]) {
 export function createOffice(deptId: number, name: string) {
   return http
     .post<{ ok: boolean; id: number }>(`/api/admin/departments/${deptId}/offices`, { name })
+    .then((res) => res.data)
+}
+
+export function deleteOffice(officeId: number) {
+  return http
+    .delete<{ ok: boolean }>(`/api/admin/offices/${officeId}`)
     .then((res) => res.data)
 }
 

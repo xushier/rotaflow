@@ -4,7 +4,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..config import now
@@ -19,6 +19,7 @@ from ..models import (
     Rotation,
     RotationMember,
     Slot,
+    SwapIOU,
 )
 from ..services.importers import import_people_rows, rows_from_file
 from ..services.planning import ensure_rotations, mark_unavailable
@@ -326,6 +327,44 @@ def update_person(person_id: int, payload: PersonPatch, db: Session = Depends(ge
     return {"ok": True}
 
 
+@router.delete("/people/{person_id}", dependencies=[Depends(require_editor)])
+def delete_person(person_id: int, db: Session = Depends(get_db)):
+    person = db.get(Person, person_id)
+    if person is None:
+        raise HTTPException(status_code=404, detail="人员不存在")
+
+    assigned = db.scalar(
+        select(func.count())
+        .select_from(Assignment)
+        .where(Assignment.person_id == person_id)
+    )
+    if assigned:
+        raise HTTPException(
+            status_code=400, detail="该人员已有排班记录，不能删除；请改用停用"
+        )
+    iou = db.scalar(
+        select(func.count())
+        .select_from(SwapIOU)
+        .where(
+            (SwapIOU.from_person_id == person_id) | (SwapIOU.to_person_id == person_id)
+        )
+    )
+    if iou:
+        raise HTTPException(
+            status_code=400, detail="该人员存在换班记录，不能删除；请改用停用"
+        )
+
+    dept_id = person.department_id
+    db.execute(delete(PersonUnavailable).where(PersonUnavailable.person_id == person_id))
+    db.execute(delete(PriorityCredit).where(PriorityCredit.person_id == person_id))
+    db.execute(delete(RotationMember).where(RotationMember.person_id == person_id))
+    db.delete(person)
+    db.flush()
+    ensure_rotations(db, dept_id)
+    db.commit()
+    return {"ok": True}
+
+
 @router.post(
     "/departments/{dept_id}/offices", dependencies=[Depends(require_editor)]
 )
@@ -346,6 +385,52 @@ def create_office(dept_id: int, payload: OfficeIn, db: Session = Depends(get_db)
     ensure_rotations(db, dept_id)
     db.commit()
     return {"ok": True, "id": office.id, "name": office.name}
+
+
+@router.delete("/offices/{office_id}", dependencies=[Depends(require_editor)])
+def delete_office(office_id: int, db: Session = Depends(get_db)):
+    office = db.get(Office, office_id)
+    if office is None:
+        raise HTTPException(status_code=404, detail="办公室不存在")
+
+    dept_id = office.department_id
+    people_count = db.scalar(
+        select(func.count()).select_from(Person).where(Person.office_id == office_id)
+    ) or 0
+    if people_count:
+        raise HTTPException(
+            status_code=400,
+            detail=f"该办公室下还有 {people_count} 名人员，请先调整人员所属办公室",
+        )
+
+    slot_ids = db.scalars(select(Slot.id).where(Slot.office_id == office_id)).all()
+    if slot_ids:
+        assigned = db.scalar(
+            select(func.count())
+            .select_from(Assignment)
+            .where(Assignment.slot_id.in_(slot_ids))
+        )
+        if assigned:
+            raise HTTPException(
+                status_code=400, detail="该办公室已有排班记录，不能删除"
+            )
+        db.execute(delete(Slot).where(Slot.office_id == office_id))
+
+    rotation_ids = db.scalars(
+        select(Rotation.id).where(Rotation.office_id == office_id)
+    ).all()
+    if rotation_ids:
+        db.execute(
+            delete(RotationMember).where(RotationMember.rotation_id.in_(rotation_ids))
+        )
+    db.execute(delete(Rotation).where(Rotation.office_id == office_id))
+    db.execute(delete(PriorityCredit).where(PriorityCredit.office_id == office_id))
+    db.execute(delete(SwapIOU).where(SwapIOU.office_id == office_id))
+    db.delete(office)
+    db.flush()
+    ensure_rotations(db, dept_id)
+    db.commit()
+    return {"ok": True}
 
 
 @router.post(

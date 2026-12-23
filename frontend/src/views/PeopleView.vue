@@ -1,15 +1,26 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search, Upload, ArrowUp, ArrowDown } from '@element-plus/icons-vue'
+import {
+  ArrowDown,
+  ArrowUp,
+  Delete,
+  OfficeBuilding,
+  Plus,
+  Search,
+  Upload,
+} from '@element-plus/icons-vue'
 import {
   createOffice,
   createPerson,
   createUnavailable,
+  deleteOffice,
+  deletePerson,
   fetchPeople,
   importPeople,
   reorderPeople,
   updatePerson,
+  type PeopleOffice,
   type PeopleResponse,
   type PersonRow,
 } from '@/api/admin'
@@ -221,8 +232,28 @@ async function toggleActive(row: PersonRow, value: boolean) {
   }
 }
 
+async function removePerson(row: PersonRow) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除人员“${row.name}”吗？删除后无法恢复；已有排班记录的人员请改用停用。`,
+      '删除人员',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await deletePerson(row.id)
+    ElMessage.success(`已删除 ${row.name}`)
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '删除失败'))
+  }
+}
+
 /* ---------- 办公室 ---------- */
 const officeDialog = reactive({ visible: false, submitting: false, name: '' })
+const officeManageVisible = ref(false)
 
 function openOfficeDialog() {
   if (!deptStore.currentId) {
@@ -231,6 +262,39 @@ function openOfficeDialog() {
   }
   officeDialog.name = ''
   officeDialog.visible = true
+}
+
+function openOfficeManage() {
+  if (!deptStore.currentId) {
+    ElMessage.warning('请先创建部门')
+    return
+  }
+  officeManageVisible.value = true
+}
+
+async function removeOffice(row: PeopleOffice) {
+  if (row.people_count > 0) {
+    ElMessage.warning(
+      `办公室“${row.name}”下还有 ${row.people_count} 名人员，请先调整人员所属办公室`,
+    )
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定删除办公室“${row.name}”吗？删除后无法恢复。`,
+      '删除办公室',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteOffice(row.id)
+    ElMessage.success(`已删除办公室：${row.name}`)
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '删除办公室失败'))
+  }
 }
 
 async function submitOffice() {
@@ -355,6 +419,9 @@ const kindOptions = [
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
+        <el-button :icon="OfficeBuilding" plain @click="openOfficeManage">
+          管理办公室
+        </el-button>
         <el-button :icon="Plus" plain @click="openOfficeDialog">新增办公室</el-button>
         <el-upload
           :show-file-list="false"
@@ -462,7 +529,7 @@ const kindOptions = [
               <el-table-column
                 v-if="auth.canEdit"
                 label="操作"
-                width="150"
+                width="214"
                 align="right"
                 fixed="right"
                 class-name="action-cell"
@@ -487,6 +554,15 @@ const kindOptions = [
                     />
                     <el-button size="small" type="primary" plain @click="openEditPerson(row)">
                       编辑
+                    </el-button>
+                    <el-button
+                      size="small"
+                      type="danger"
+                      plain
+                      :icon="Delete"
+                      @click="removePerson(row)"
+                    >
+                      删除
                     </el-button>
                   </div>
                 </template>
@@ -615,6 +691,40 @@ const kindOptions = [
         <el-button type="primary" :loading="officeDialog.submitting" @click="submitOffice">
           保存
         </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 办公室管理 -->
+    <el-dialog
+      v-model="officeManageVisible"
+      title="办公室管理"
+      width="min(520px, calc(100vw - 32px))"
+    >
+      <el-table :data="offices" empty-text="暂无办公室" style="width: 100%">
+        <el-table-column label="办公室" min-width="140">
+          <template #default="{ row }">
+            <span>{{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="人数" width="80" align="center">
+          <template #default="{ row }">{{ row.people_count }}</template>
+        </el-table-column>
+        <el-table-column v-if="auth.canEdit" label="操作" width="100" align="right">
+          <template #default="{ row }">
+            <el-button
+              size="small"
+              type="danger"
+              plain
+              :icon="Delete"
+              @click="removeOffice(row)"
+            >
+              删除
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="officeManageVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 

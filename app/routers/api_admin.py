@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..config import now, settings
@@ -12,9 +12,15 @@ from ..db import get_db
 from ..models import (
     Assignment,
     AssignmentEvent,
+    CalendarDay,
     Department,
+    HolidayDutyDay,
+    NotifyPolicy,
+    NotifyTemplate,
     Office,
     Person,
+    Rotation,
+    RotationMember,
     Slot,
     SwapIOU,
     User,
@@ -169,6 +175,59 @@ def create_department(payload: DepartmentIn, db: Session = Depends(get_db)):
     ensure_rotations(db, dept.id)
     db.commit()
     return {"ok": True, "id": dept.id, "name": dept.name}
+
+
+@router.delete("/departments/{dept_id}", dependencies=[Depends(require_admin_user)])
+def delete_department(dept_id: int, db: Session = Depends(get_db)):
+    dept = db.get(Department, dept_id)
+    if dept is None:
+        raise HTTPException(status_code=404, detail="部门不存在")
+
+    def count(model) -> int:
+        return db.scalar(
+            select(func.count())
+            .select_from(model)
+            .where(model.department_id == dept_id)
+        ) or 0
+
+    people_count = count(Person)
+    if people_count:
+        raise HTTPException(
+            status_code=400, detail=f"该部门下还有 {people_count} 名人员，请先删除人员"
+        )
+    office_count = count(Office)
+    if office_count:
+        raise HTTPException(
+            status_code=400,
+            detail=f"该部门下还有 {office_count} 个办公室，请先删除办公室",
+        )
+    assigned = db.scalar(
+        select(func.count())
+        .select_from(Assignment)
+        .join(Slot, Slot.id == Assignment.slot_id)
+        .where(Slot.department_id == dept_id)
+    )
+    if assigned:
+        raise HTTPException(status_code=400, detail="该部门已有排班记录，不能删除")
+
+    # 空部门可能有系统自动生成但尚未分配的班次，一并清理
+    db.execute(delete(Slot).where(Slot.department_id == dept_id))
+    rotation_ids = db.scalars(
+        select(Rotation.id).where(Rotation.department_id == dept_id)
+    ).all()
+    if rotation_ids:
+        db.execute(
+            delete(RotationMember).where(RotationMember.rotation_id.in_(rotation_ids))
+        )
+    db.execute(delete(Rotation).where(Rotation.department_id == dept_id))
+    db.execute(delete(NotifyPolicy).where(NotifyPolicy.department_id == dept_id))
+    db.execute(delete(NotifyTemplate).where(NotifyTemplate.department_id == dept_id))
+    db.execute(delete(CalendarDay).where(CalendarDay.department_id == dept_id))
+    db.execute(delete(HolidayDutyDay).where(HolidayDutyDay.department_id == dept_id))
+    db.execute(delete(SwapIOU).where(SwapIOU.department_id == dept_id))
+    db.delete(dept)
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/departments/{dept_id}/schedule", dependencies=[Depends(require_user)])
