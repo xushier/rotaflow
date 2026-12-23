@@ -12,11 +12,14 @@ import {
   InfoFilled,
   Menu as MenuIcon,
   Moon,
+  Plus,
   Setting,
   Sunny,
   Tools,
   User as UserIcon,
 } from '@element-plus/icons-vue'
+import { createDepartment } from '@/api/admin'
+import { errorMessage } from '@/api/http'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useDepartmentStore } from '@/stores/department'
@@ -49,6 +52,36 @@ const isMobile = ref(window.matchMedia('(max-width: 767px)').matches)
 const drawerVisible = ref(false)
 const collapsed = ref(localStorage.getItem('duty.sidebarCollapsed') === '1')
 let mediaQuery: MediaQueryList | null = null
+
+/* 新增部门 */
+const deptDialogVisible = ref(false)
+const deptDialogName = ref('')
+const deptSubmitting = ref(false)
+
+function openDeptDialog() {
+  deptDialogName.value = ''
+  deptDialogVisible.value = true
+}
+
+async function submitDepartment() {
+  const name = deptDialogName.value.trim()
+  if (!name) {
+    ElMessage.warning('请填写部门名称')
+    return
+  }
+  deptSubmitting.value = true
+  try {
+    const created = await createDepartment(name)
+    await deptStore.load()
+    deptStore.setCurrent(created.id)
+    deptDialogVisible.value = false
+    ElMessage.success(`已创建部门：${created.name}`)
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '创建部门失败'))
+  } finally {
+    deptSubmitting.value = false
+  }
+}
 
 function handleMediaChange(event: MediaQueryListEvent) {
   isMobile.value = event.matches
@@ -232,6 +265,15 @@ async function handleLogout() {
               :value="dept.id"
             />
           </el-select>
+          <el-tooltip v-if="auth.isAdmin" content="新增部门" placement="bottom">
+            <el-button
+              class="dept-add-btn"
+              text
+              circle
+              :icon="Plus"
+              @click="openDeptDialog"
+            />
+          </el-tooltip>
           <el-dropdown trigger="click" @command="handleUserCommand">
             <div class="admin">
               <div class="avatar">{{ avatarText }}</div>
@@ -253,9 +295,42 @@ async function handleLogout() {
       </header>
 
       <main class="main">
-        <router-view />
+        <div v-if="deptStore.loaded && deptStore.items.length === 0" class="dept-empty">
+          <el-empty description="还没有部门，先创建一个部门再开始排班">
+            <el-button
+              v-if="auth.isAdmin"
+              type="primary"
+              :icon="Plus"
+              @click="openDeptDialog"
+            >
+              创建部门
+            </el-button>
+            <div v-else class="dept-empty-tip">当前账号无权创建部门，请联系管理员</div>
+          </el-empty>
+        </div>
+        <router-view v-else />
       </main>
     </div>
+
+    <el-dialog
+      v-model="deptDialogVisible"
+      title="新增部门"
+      width="min(380px, calc(100vw - 32px))"
+      :close-on-click-modal="false"
+    >
+      <el-input
+        v-model="deptDialogName"
+        maxlength="40"
+        placeholder="如：综合办公室"
+        @keyup.enter="submitDepartment"
+      />
+      <template #footer>
+        <el-button @click="deptDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="deptSubmitting" @click="submitDepartment">
+          确定
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -451,8 +526,22 @@ async function handleLogout() {
 }
 
 .collapse-btn,
-.theme-btn {
+.theme-btn,
+.dept-add-btn {
   color: var(--text-muted);
+}
+
+.dept-empty {
+  min-height: calc(100vh - 140px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dept-empty-tip {
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--text-faint);
 }
 
 .dept-select {

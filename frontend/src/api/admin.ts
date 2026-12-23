@@ -116,6 +116,12 @@ export function fetchDepartments() {
     .then((res) => res.data.items)
 }
 
+export function createDepartment(name: string) {
+  return http
+    .post<{ ok: boolean; id: number; name: string }>('/api/admin/departments', { name })
+    .then((res) => res.data)
+}
+
 export function fetchSchedule(deptId: number, query: ScheduleQuery) {
   // 后端对空字符串的 office_id 会校验失败，未选择的筛选项直接不传
   const params: Record<string, string | number> = {

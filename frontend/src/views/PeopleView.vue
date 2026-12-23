@@ -225,13 +225,20 @@ async function toggleActive(row: PersonRow, value: boolean) {
 const officeDialog = reactive({ visible: false, submitting: false, name: '' })
 
 function openOfficeDialog() {
+  if (!deptStore.currentId) {
+    ElMessage.warning('请先创建部门')
+    return
+  }
   officeDialog.name = ''
   officeDialog.visible = true
 }
 
 async function submitOffice() {
   const deptId = deptStore.currentId
-  if (!deptId) return
+  if (!deptId) {
+    ElMessage.warning('请先创建部门')
+    return
+  }
   const name = officeDialog.name.trim()
   if (!name) {
     ElMessage.warning('请填写办公室名称')

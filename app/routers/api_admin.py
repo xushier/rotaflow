@@ -20,6 +20,7 @@ from ..models import (
     User,
 )
 from ..security import (
+    require_admin_user,
     require_editor,
     require_user,
     session_user,
@@ -27,7 +28,13 @@ from ..security import (
     verify_password,
 )
 from ..services.calendar import CalendarResolver, TYPE_LABELS, weekday_cn
-from ..services.planning import eligible_people, generate_slots, reassign_slot
+from ..services.planning import (
+    eligible_people,
+    ensure_policies,
+    ensure_rotations,
+    generate_slots,
+    reassign_slot,
+)
 
 router = APIRouter(prefix="/api/admin", tags=["admin-api"])
 
@@ -101,6 +108,10 @@ def logout(request: Request):
     return {"ok": True}
 
 
+class DepartmentIn(BaseModel):
+    name: str = ""
+
+
 @router.get("/departments", dependencies=[Depends(require_user)])
 def list_departments(db: Session = Depends(get_db)):
     today = now().date()
@@ -141,6 +152,23 @@ def list_departments(db: Session = Depends(get_db)):
             }
         )
     return {"items": rows}
+
+
+@router.post("/departments", dependencies=[Depends(require_admin_user)])
+def create_department(payload: DepartmentIn, db: Session = Depends(get_db)):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="部门名称不能为空")
+    if db.scalar(select(Department).where(Department.name == name)):
+        raise HTTPException(status_code=400, detail="部门已存在")
+
+    dept = Department(name=name)
+    db.add(dept)
+    db.flush()
+    ensure_policies(db, dept.id)
+    ensure_rotations(db, dept.id)
+    db.commit()
+    return {"ok": True, "id": dept.id, "name": dept.name}
 
 
 @router.get("/departments/{dept_id}/schedule", dependencies=[Depends(require_user)])
