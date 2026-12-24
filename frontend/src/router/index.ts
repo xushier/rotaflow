@@ -40,6 +40,15 @@ const router = createRouter({
           },
         },
         {
+          path: 'stats',
+          name: 'stats',
+          component: () => import('@/views/StatsView.vue'),
+          meta: {
+            title: '值班统计',
+            desc: '按年度与人员统计值班、值日次数，用于核对轮转均衡。',
+          },
+        },
+        {
           path: 'calendar',
           name: 'calendar',
           component: () => import('@/views/CalendarView.vue'),

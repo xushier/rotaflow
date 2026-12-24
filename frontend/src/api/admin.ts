@@ -128,6 +128,52 @@ export function deleteDepartment(deptId: number) {
     .then((res) => res.data)
 }
 
+/* ---------- 值班统计 ---------- */
+export interface StatsYearBucket {
+  year: number
+  duty: number
+  clean: number
+  total: number
+  past_duty: number
+  past_clean: number
+  past_total: number
+}
+
+export interface StatsPerson {
+  person_id: number
+  name: string
+  active: boolean
+  office_name: string
+  duty: number
+  clean: number
+  total: number
+  years: Record<string, { duty: number; clean: number; total: number }>
+  last_day: string
+}
+
+export interface StatsResponse {
+  department: { id: number; name: string }
+  today: string
+  summary: {
+    duty: number
+    clean: number
+    total: number
+    past_duty: number
+    past_clean: number
+    past_total: number
+    people: number
+  }
+  years: number[]
+  by_year: StatsYearBucket[]
+  items: StatsPerson[]
+}
+
+export function fetchStats(deptId: number) {
+  return http
+    .get<StatsResponse>(`/api/admin/departments/${deptId}/stats`)
+    .then((res) => res.data)
+}
+
 export function fetchSchedule(deptId: number, query: ScheduleQuery) {
   // 后端对空字符串的 office_id 会校验失败，未选择的筛选项直接不传
   const params: Record<string, string | number> = {

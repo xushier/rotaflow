@@ -390,6 +390,106 @@ def schedule(
     }
 
 
+@router.get("/departments/{dept_id}/stats", dependencies=[Depends(require_user)])
+def department_stats(dept_id: int, db: Session = Depends(get_db)):
+    """按人员与年度统计值班 / 值日次数（仅有效分配，含未来已排班）。"""
+    dept = db.get(Department, dept_id)
+    if dept is None:
+        raise HTTPException(status_code=404, detail="部门不存在")
+    today = now().date()
+
+    people_rows = db.execute(
+        select(Person.id, Person.name, Person.active, Office.name)
+        .outerjoin(Office, Office.id == Person.office_id)
+        .where(Person.department_id == dept_id)
+        .order_by(Person.sort_order, Person.id)
+    ).all()
+    people = {
+        row[0]: {
+            "person_id": row[0],
+            "name": row[1],
+            "active": bool(row[2]),
+            "office_name": row[3] or "",
+            "duty": 0,
+            "clean": 0,
+            "total": 0,
+            "years": {},
+            "last_day": "",
+        }
+        for row in people_rows
+    }
+
+    rows = db.execute(
+        select(Assignment.person_id, Slot.day, Slot.duty_type)
+        .join(Slot, Slot.id == Assignment.slot_id)
+        .where(
+            Slot.department_id == dept_id,
+            Assignment.status.in_(("pending", "confirmed", "auto_accepted")),
+        )
+    ).all()
+
+    summary = {
+        "duty": 0,
+        "clean": 0,
+        "total": 0,
+        "past_duty": 0,
+        "past_clean": 0,
+        "past_total": 0,
+        "people": 0,
+    }
+    by_year: dict[int, dict] = {}
+
+    for person_id, day, duty_type in rows:
+        year = day.year
+        bucket = by_year.setdefault(
+            year,
+            {
+                "year": year,
+                "duty": 0,
+                "clean": 0,
+                "total": 0,
+                "past_duty": 0,
+                "past_clean": 0,
+                "past_total": 0,
+            },
+        )
+        bucket[duty_type] += 1
+        bucket["total"] += 1
+        summary[duty_type] += 1
+        summary["total"] += 1
+        if day < today:
+            bucket[f"past_{duty_type}"] += 1
+            bucket["past_total"] += 1
+            summary[f"past_{duty_type}"] += 1
+            summary["past_total"] += 1
+
+        item = people.get(person_id)
+        if item is None:
+            continue
+        item[duty_type] += 1
+        item["total"] += 1
+        day_text = day.isoformat()
+        if day_text > item["last_day"]:
+            item["last_day"] = day_text
+        year_item = item["years"].setdefault(
+            year, {"duty": 0, "clean": 0, "total": 0}
+        )
+        year_item[duty_type] += 1
+        year_item["total"] += 1
+
+    items = sorted(people.values(), key=lambda p: (-p["total"], p["name"]))
+    summary["people"] = sum(1 for p in items if p["total"] > 0)
+
+    return {
+        "department": {"id": dept.id, "name": dept.name},
+        "today": today.isoformat(),
+        "summary": summary,
+        "years": sorted(by_year),
+        "by_year": [by_year[y] for y in sorted(by_year)],
+        "items": items,
+    }
+
+
 @router.post(
     "/departments/{dept_id}/generate", dependencies=[Depends(require_editor)]
 )

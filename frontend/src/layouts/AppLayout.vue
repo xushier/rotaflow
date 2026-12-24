@@ -6,6 +6,7 @@ import {
   Bell,
   Calendar,
   CaretBottom,
+  DataAnalysis,
   Document,
   Expand,
   Fold,
@@ -35,6 +36,7 @@ const theme = useThemeStore()
 const menus = [
   { path: '/schedule', label: '排班表', icon: Calendar },
   { path: '/people', label: '人员管理', icon: UserIcon },
+  { path: '/stats', label: '值班统计', icon: DataAnalysis },
   { path: '/calendar', label: '日历设置', icon: Setting },
   { path: '/notify', label: '通知设置', icon: Bell },
   { path: '/logs', label: '操作台账', icon: Document },

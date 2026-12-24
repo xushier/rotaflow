@@ -7,10 +7,18 @@
 
 from __future__ import annotations
 
-VERSION = "1.1.7"
+VERSION = "1.1.8"
 
 # 新版本在前；date 为发布日期，items 为面向使用者的变更说明
 CHANGELOG: list[dict] = [
+    {
+        "version": "1.1.8",
+        "date": "2026-12-24",
+        "items": [
+            "新增“值班统计”：按年度汇总值班、值日次数，并提供人员明细",
+            "统计仅计入有效分配，已取消、已转出不计；未来已排班单独标注已过次数",
+        ],
+    },
     {
         "version": "1.1.7",
         "date": "2026-12-23",
