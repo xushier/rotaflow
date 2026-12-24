@@ -7,7 +7,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .config import now, settings
+from .config import now, settings, simulated_now
 from .db import SessionLocal
 from .models import Department
 from .services.actions import auto_accept_due, revert_expired_handoffs
@@ -32,24 +32,57 @@ def ensure_horizon(db: Session) -> int:
     return created
 
 
-def tick() -> None:
+def tick(force: bool = False) -> dict:
+    """执行一次调度。测试模式（模拟时间）下仅允许手动强制触发。"""
     global _last_plan_day
+    if simulated_now() is not None and not force:
+        return {
+            "skipped": True,
+            "reason": "simulated",
+            "at": now().isoformat(timespec="seconds"),
+            "planned": 0,
+            "sent": 0,
+            "auto_accepted": 0,
+            "reverted": 0,
+        }
     with SessionLocal() as db:
         try:
             today = now().date()
+            created = 0
             if _last_plan_day != today:
-                ensure_horizon(db)
+                created = ensure_horizon(db)
                 _last_plan_day = today
             sent = process_notices(db)
             accepted = auto_accept_due(db)
             reverted = revert_expired_handoffs(db)
-            if sent or accepted or reverted:
+            if created or sent or accepted or reverted:
                 logger.info(
-                    "tick sent=%s auto_accepted=%s reverted=%s", sent, accepted, reverted
+                    "tick planned=%s sent=%s auto_accepted=%s reverted=%s",
+                    created,
+                    sent,
+                    accepted,
+                    reverted,
                 )
-        except Exception:  # noqa: BLE001
+            return {
+                "skipped": False,
+                "at": now().isoformat(timespec="seconds"),
+                "planned": created,
+                "sent": sent,
+                "auto_accepted": accepted,
+                "reverted": reverted,
+            }
+        except Exception as exc:  # noqa: BLE001
             db.rollback()
             logger.exception("worker tick failed")
+            return {
+                "skipped": False,
+                "error": str(exc),
+                "at": now().isoformat(timespec="seconds"),
+                "planned": 0,
+                "sent": 0,
+                "auto_accepted": 0,
+                "reverted": 0,
+            }
 
 
 def start_scheduler() -> BackgroundScheduler:

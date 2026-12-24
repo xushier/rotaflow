@@ -85,6 +85,15 @@ const router = createRouter({
           },
         },
         {
+          path: 'test',
+          name: 'test',
+          component: () => import('@/views/TestView.vue'),
+          meta: {
+            title: '测试中心',
+            desc: '模拟系统时间并手动执行调度，快速验证排班与通知。',
+          },
+        },
+        {
           path: 'about',
           name: 'about',
           component: () => import('@/views/AboutView.vue'),

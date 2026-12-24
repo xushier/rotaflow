@@ -174,6 +174,45 @@ export function fetchStats(deptId: number) {
     .then((res) => res.data)
 }
 
+/* ---------- 测试中心 ---------- */
+export interface TestClockState {
+  active: boolean
+  simulated_now: string | null
+  real_now: string
+  worker_paused: boolean
+}
+
+export interface TestTickStats {
+  skipped: boolean
+  at: string
+  planned: number
+  sent: number
+  auto_accepted: number
+  reverted: number
+  error?: string
+  reason?: string
+}
+
+export interface TestTickResponse {
+  ok: boolean
+  stats: TestTickStats
+  state: TestClockState
+}
+
+export function fetchTestState() {
+  return http.get<TestClockState>('/api/admin/test/state').then((res) => res.data)
+}
+
+export function setTestClock(now: string | null) {
+  return http
+    .put<TestClockState>('/api/admin/test/clock', { now })
+    .then((res) => res.data)
+}
+
+export function runTestTick() {
+  return http.post<TestTickResponse>('/api/admin/test/tick').then((res) => res.data)
+}
+
 export function fetchSchedule(deptId: number, query: ScheduleQuery) {
   // 后端对空字符串的 office_id 会校验失败，未选择的筛选项直接不传
   const params: Record<string, string | number> = {

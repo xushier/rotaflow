@@ -24,10 +24,29 @@ _load_dotenv()
 
 TZ = ZoneInfo("Asia/Shanghai")
 
+# 测试中心的模拟时间；仅进程内有效，重启后自动恢复真实时间
+_simulated_now: datetime | None = None
+
+
+def real_now() -> datetime:
+    """真实当前本地时间（不受测试模式影响）。"""
+    return datetime.now(TZ).replace(tzinfo=None)
+
 
 def now() -> datetime:
-    """当前本地时间（naive，统一使用 Asia/Shanghai）。"""
-    return datetime.now(TZ).replace(tzinfo=None)
+    """当前生效时间（测试模式下为模拟时间）。"""
+    if _simulated_now is not None:
+        return _simulated_now
+    return real_now()
+
+
+def simulated_now() -> datetime | None:
+    return _simulated_now
+
+
+def set_simulated_now(value: datetime | None) -> None:
+    global _simulated_now
+    _simulated_now = value
 
 
 class Settings:

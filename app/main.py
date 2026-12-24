@@ -19,6 +19,7 @@ from .routers import (
     api_logs,
     api_notify,
     api_people,
+    api_test,
     api_users,
     h5,
 )
@@ -86,6 +87,7 @@ app.include_router(api_h5.router)
 app.include_router(api_app.public)
 app.include_router(api_app.admin)
 app.include_router(api_users.router)
+app.include_router(api_test.router)
 app.include_router(h5.router)
 
 # 管理端为新版 Vue 单页应用：所有页面路由都回落到 dist/index.html，

@@ -16,6 +16,7 @@ import {
   Plus,
   Setting,
   Sunny,
+  Timer,
   Tools,
   User as UserIcon,
 } from '@element-plus/icons-vue'
@@ -24,6 +25,7 @@ import { errorMessage } from '@/api/http'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useDepartmentStore } from '@/stores/department'
+import { useTestModeStore } from '@/stores/testmode'
 import { useThemeStore } from '@/stores/theme'
 
 const route = useRoute()
@@ -31,18 +33,23 @@ const router = useRouter()
 const app = useAppStore()
 const auth = useAuthStore()
 const deptStore = useDepartmentStore()
+const testMode = useTestModeStore()
 const theme = useThemeStore()
 
-const menus = [
-  { path: '/schedule', label: '排班表', icon: Calendar },
-  { path: '/people', label: '人员管理', icon: UserIcon },
-  { path: '/stats', label: '值班统计', icon: DataAnalysis },
-  { path: '/calendar', label: '日历设置', icon: Setting },
-  { path: '/notify', label: '通知设置', icon: Bell },
-  { path: '/logs', label: '操作台账', icon: Document },
-  { path: '/settings', label: '系统设置', icon: Tools },
-  { path: '/about', label: '关于', icon: InfoFilled },
-]
+const menus = computed(() => {
+  const items = [
+    { path: '/schedule', label: '排班表', icon: Calendar },
+    { path: '/people', label: '人员管理', icon: UserIcon },
+    { path: '/stats', label: '值班统计', icon: DataAnalysis },
+    { path: '/calendar', label: '日历设置', icon: Setting },
+    { path: '/notify', label: '通知设置', icon: Bell },
+    { path: '/logs', label: '操作台账', icon: Document },
+    { path: '/test', label: '测试中心', icon: Timer },
+    { path: '/settings', label: '系统设置', icon: Tools },
+    { path: '/about', label: '关于', icon: InfoFilled },
+  ]
+  return auth.isAdmin ? items : items.filter((item) => item.path !== '/test')
+})
 
 const ROLE_LABELS: Record<string, string> = {
   admin: '管理员',
@@ -94,6 +101,9 @@ onMounted(async () => {
   mediaQuery = window.matchMedia('(max-width: 767px)')
   mediaQuery.addEventListener('change', handleMediaChange)
   app.load()
+  if (auth.isAdmin) {
+    testMode.load().catch(() => {})
+  }
   try {
     await deptStore.load()
   } catch (error: any) {
@@ -112,6 +122,10 @@ const deptName = computed(() => deptStore.current?.name ?? '未选择部门')
 const roleLabel = computed(() => ROLE_LABELS[auth.role] ?? auth.role)
 const avatarText = computed(() => (auth.displayName || '管').slice(0, 1))
 const menuCollapsed = computed(() => collapsed.value && !isMobile.value)
+const simulatedText = computed(() => (testMode.effective || '').replace('T', ' '))
+const showSimBanner = computed(
+  () => auth.isAdmin && testMode.active && route.path !== '/test',
+)
 
 function toggleCollapse() {
   collapsed.value = !collapsed.value
@@ -297,6 +311,13 @@ async function handleLogout() {
       </header>
 
       <main class="main">
+        <div v-if="showSimBanner" class="sim-banner">
+          <el-icon><Timer /></el-icon>
+          <span class="sim-text">
+            模拟时间运行中（{{ simulatedText }}），后台自动调度已暂停
+          </span>
+          <router-link class="sim-link" to="/test">前往测试中心</router-link>
+        </div>
         <div v-if="deptStore.loaded && deptStore.items.length === 0" class="dept-empty">
           <el-empty description="还没有部门，先创建一个部门再开始排班">
             <el-button
@@ -607,6 +628,31 @@ async function handleLogout() {
   overflow-y: auto;
   padding: 20px;
   background: var(--bg);
+}
+
+.sim-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--el-color-warning-light-9);
+  border: 1px solid var(--el-color-warning-light-7);
+  color: var(--el-color-warning-dark-2);
+  font-size: 13px;
+}
+
+.sim-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sim-link {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
 }
 
 .menu-btn {
