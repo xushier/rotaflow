@@ -4,8 +4,11 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import and_, func, select
 
 from ..config import real_now, set_simulated_now, simulated_now
+from ..db import SessionLocal
+from ..models import Assignment, Notice
 from ..security import require_admin_user
 from ..worker import tick
 
@@ -30,6 +33,27 @@ def _state() -> dict:
     }
 
 
+def _pending_summary() -> dict:
+    """统计仍会真正发送的待发通知，给出最近一条的发送时间。"""
+    with SessionLocal() as db:
+        count, next_at = db.execute(
+            select(func.count(Notice.id), func.min(Notice.send_at))
+            .join(Assignment, Assignment.id == Notice.assignment_id)
+            .where(
+                Notice.status == "pending",
+                Assignment.status.notin_(("cancelled", "transferred")),
+                ~and_(
+                    Notice.stage == "d1",
+                    Assignment.status.in_(("confirmed", "auto_accepted")),
+                ),
+            )
+        ).one()
+    return {
+        "pending_notices": int(count or 0),
+        "next_notice_at": next_at.isoformat(timespec="seconds") if next_at else None,
+    }
+
+
 @router.get("/state")
 def test_state():
     return _state()
@@ -47,4 +71,9 @@ def set_clock(payload: ClockIn):
 @router.post("/tick")
 def run_tick():
     stats = tick(force=True)
-    return {"ok": "error" not in stats, "stats": stats, "state": _state()}
+    return {
+        "ok": "error" not in stats,
+        "stats": stats,
+        "state": _state(),
+        **_pending_summary(),
+    }

@@ -197,6 +197,8 @@ export interface TestTickResponse {
   ok: boolean
   stats: TestTickStats
   state: TestClockState
+  pending_notices: number
+  next_notice_at: string | null
 }
 
 export function fetchTestState() {

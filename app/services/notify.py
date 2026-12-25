@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..config import now, settings
+from ..config import now, settings, simulated_now
 from ..models import (
     Assignment,
     Department,
@@ -204,7 +204,8 @@ def schedule_notices(
                 continue
             if policy.stage == "d0" and slot.day < now().date():
                 continue
-            send_at = now() + timedelta(seconds=10)
+            # 测试模式下时间被冻结，过期通知立即补发；正式运行留 10 秒缓冲
+            send_at = now() if simulated_now() is not None else now() + timedelta(seconds=10)
         _add_notice(
             db,
             assignment,

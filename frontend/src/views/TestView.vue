@@ -13,7 +13,10 @@ const testMode = useTestModeStore()
 const timeInput = ref('')
 const applying = ref(false)
 const ticking = ref(false)
+const advancing = ref(false)
 const lastResult = ref<TestTickStats | null>(null)
+const pendingCount = ref<number | null>(null)
+const nextNoticeAt = ref<string | null>(null)
 
 const state = computed(() => testMode.state)
 const tickEmpty = computed(() => {
@@ -94,15 +97,18 @@ async function restore() {
 async function runTick() {
   ticking.value = true
   try {
-    const stats = await testMode.tick()
+    const result = await testMode.tick()
+    const stats = result.stats
     lastResult.value = stats
+    pendingCount.value = result.pending_notices
+    nextNoticeAt.value = result.next_notice_at
     if (stats.error) {
       ElMessage.error(`调度失败：${stats.error}`)
     } else if (
       stats.planned + stats.sent + stats.auto_accepted + stats.reverted ===
       0
     ) {
-      ElMessage.info('本次没有需要处理的事项')
+      ElMessage.info('本次没有到期事项')
     } else {
       ElMessage.success('已执行一次调度')
     }
@@ -110,6 +116,20 @@ async function runTick() {
     ElMessage.error(errorMessage(error, '执行调度失败'))
   } finally {
     ticking.value = false
+  }
+}
+
+async function advanceToNext() {
+  if (!nextNoticeAt.value) return
+  advancing.value = true
+  try {
+    await testMode.setClock(nextNoticeAt.value)
+    timeInput.value = toInput(nextNoticeAt.value)
+    await runTick()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '推进时间失败'))
+  } finally {
+    advancing.value = false
   }
 }
 </script>
@@ -228,10 +248,31 @@ async function runTick() {
           <div class="result-at">执行时间：{{ formatText(lastResult.at) }}</div>
         </div>
         <div v-if="tickEmpty" class="result-empty">
-          本次没有需要处理的事项。可继续调整时间（例如推进到确认截止时间）后再执行。
+          {{
+            nextNoticeAt
+              ? '本次没有到期事项，可点击“推进到最近通知并执行”。'
+              : '本次没有需要处理的事项。可继续调整时间后再执行。'
+          }}
         </div>
         <div v-else-if="!lastResult" class="muted-tip">
           尚未执行。点击右上角按钮后，这里会显示本次调度结果。
+        </div>
+        <div v-if="pendingCount !== null" class="pending-row">
+          <span class="pending-text">
+            后续待发送通知 {{ pendingCount }} 条<template v-if="nextNoticeAt"
+              >，最近发送时间 {{ formatText(nextNoticeAt) }}</template
+            >
+          </span>
+          <el-button
+            v-if="nextNoticeAt"
+            size="small"
+            type="primary"
+            plain
+            :loading="advancing"
+            @click="advanceToNext"
+          >
+            推进到最近通知并执行
+          </el-button>
         </div>
       </div>
     </div>
@@ -248,7 +289,9 @@ async function runTick() {
           <li>新建“测试部”和几名测试人员，办公室随意填写，手机号可留空。</li>
           <li>在“日历设置”把目标日期设为工作日、休息日或节假日，并按需开启节假日值班。</li>
           <li>把模拟时间调到通知发送时间前 1 分钟，执行一次调度，确认通知进入待发送。</li>
-          <li>再前进到发送时间并执行调度，在“通知设置 → 最近通知”查看发送结果；打开 H5 链接测试确认、顺延、换班。</li>
+          <li>
+            再点击“推进到最近通知并执行”，或手动前进到发送时间后执行调度，在“通知设置 → 最近通知”查看发送结果；打开 H5 链接测试确认、顺延、换班。
+          </li>
           <li>继续前进到截止时间并执行调度，验证超时自动接受、转办退回与换班履约。</li>
           <li>测试完成后点击“恢复真实时间”，后台调度会自动恢复。</li>
         </ol>
@@ -360,6 +403,24 @@ async function runTick() {
   background: var(--el-fill-color-lighter);
   font-size: 13px;
   color: var(--text-muted);
+}
+
+.pending-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--el-color-primary-light-9);
+  font-size: 13px;
+}
+
+.pending-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--el-color-primary-dark-2);
 }
 
 .muted-tip {

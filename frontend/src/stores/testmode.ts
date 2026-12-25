@@ -5,7 +5,7 @@ import {
   runTestTick,
   setTestClock,
   type TestClockState,
-  type TestTickStats,
+  type TestTickResponse,
 } from '@/api/admin'
 
 export const useTestModeStore = defineStore('testmode', () => {
@@ -30,10 +30,10 @@ export const useTestModeStore = defineStore('testmode', () => {
     state.value = await setTestClock(value)
   }
 
-  async function tick(): Promise<TestTickStats> {
+  async function tick(): Promise<TestTickResponse> {
     const result = await runTestTick()
     state.value = result.state
-    return result.stats
+    return result
   }
 
   return { state, loading, active, effective, load, setClock, tick }
