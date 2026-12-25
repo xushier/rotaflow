@@ -55,6 +55,9 @@ def tick(force: bool = False) -> dict:
             sent = process_notices(db)
             accepted = auto_accept_due(db)
             reverted = revert_expired_handoffs(db)
+            if reverted:
+                # 超时退回会即时生成“退回通知”，在同一轮调度内直接发出
+                sent += process_notices(db)
             if created or sent or accepted or reverted:
                 logger.info(
                     "tick planned=%s sent=%s auto_accepted=%s reverted=%s",

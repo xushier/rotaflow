@@ -15,6 +15,7 @@ from ..models import (
     Slot,
     SwapIOU,
 )
+from .notify import schedule_notices
 from .planning import (
     create_assignment,
     eligible_people,
@@ -269,6 +270,18 @@ def _revert_handoff(db: Session, assignment: Assignment) -> str | None:
     slot.current_assignment_id = parent.id
     slot.status = "filled"
     event(db, parent.id, "restored", detail="对方未接受，班次退回")
+    if parent.status == "pending":
+        person = db.get(Person, parent.person_id)
+        if person is not None:
+            schedule_notices(
+                db,
+                parent,
+                slot,
+                person,
+                immediate=True,
+                stage="returned",
+                dedup_suffix=str(assignment.id),
+            )
     return parent.token
 
 

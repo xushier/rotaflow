@@ -118,7 +118,7 @@ router.beforeEach(async (to) => {
     return true
   }
 
-  const ok = await auth.ensureSession(true)
+  const ok = await auth.ensureSession()
   if (!ok) {
     return { name: 'login', query: to.fullPath === '/' ? {} : { redirect: to.fullPath } }
   }

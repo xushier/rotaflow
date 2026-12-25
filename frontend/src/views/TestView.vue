@@ -16,6 +16,13 @@ const ticking = ref(false)
 const lastResult = ref<TestTickStats | null>(null)
 
 const state = computed(() => testMode.state)
+const tickEmpty = computed(() => {
+  const result = lastResult.value
+  if (!result || result.error) return false
+  return (
+    result.planned + result.sent + result.auto_accepted + result.reverted === 0
+  )
+})
 
 function formatText(value: string) {
   return value ? value.replace('T', ' ') : '—'
@@ -91,6 +98,11 @@ async function runTick() {
     lastResult.value = stats
     if (stats.error) {
       ElMessage.error(`调度失败：${stats.error}`)
+    } else if (
+      stats.planned + stats.sent + stats.auto_accepted + stats.reverted ===
+      0
+    ) {
+      ElMessage.info('本次没有需要处理的事项')
     } else {
       ElMessage.success('已执行一次调度')
     }
@@ -215,7 +227,10 @@ async function runTick() {
           </div>
           <div class="result-at">执行时间：{{ formatText(lastResult.at) }}</div>
         </div>
-        <div v-else class="muted-tip">
+        <div v-if="tickEmpty" class="result-empty">
+          本次没有需要处理的事项。可继续调整时间（例如推进到确认截止时间）后再执行。
+        </div>
+        <div v-else-if="!lastResult" class="muted-tip">
           尚未执行。点击右上角按钮后，这里会显示本次调度结果。
         </div>
       </div>
@@ -335,6 +350,15 @@ async function runTick() {
 .result-at {
   grid-column: 1 / -1;
   font-size: 12px;
+  color: var(--text-muted);
+}
+
+.result-empty {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+  font-size: 13px;
   color: var(--text-muted);
 }
 

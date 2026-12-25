@@ -42,8 +42,12 @@ DEFAULT_NOTIFY_TEMPLATES = {
         "【{type}转办】{name}，有人把 {when}{place}{type}转给你，"
         "请在 {minutes} 分钟内处理：{link}"
     ),
+    "returned": (
+        "【{type}退回】{name}，{when}{place}{type}已退回给你，"
+        "请及时查看并确认：{link}\n未处理视为接受。"
+    ),
 }
-TEMPLATE_LABELS = {"reminder": "提醒模板", "handoff": "转办模板"}
+TEMPLATE_LABELS = {"reminder": "提醒模板", "handoff": "转办模板", "returned": "退回模板"}
 TEMPLATE_VARIABLES = (
     "name",
     "type",
@@ -102,11 +106,16 @@ def build_message(
     day_text = f"{slot.day:%Y-%m-%d} {weekday_cn(slot.day)}"
     if stage == "d0":
         when = f"今天（{day_text}）"
-    elif stage == "now":
+    elif stage in ("now", "returned"):
         when = f"{day_text}"
     else:
         when = f"明天（{day_text}）"
-    key = "handoff" if stage == "now" else "reminder"
+    if stage == "now":
+        key = "handoff"
+    elif stage == "returned":
+        key = "returned"
+    else:
+        key = "reminder"
     variables = {
         "name": person.name,
         "type": kind,
@@ -152,10 +161,21 @@ def schedule_notices(
     slot: Slot,
     person: Person,
     immediate: bool = False,
+    stage: str = "now",
+    dedup_suffix: str = "",
 ) -> None:
     if immediate:
+        key = f"{assignment.id}:{stage}:wecom"
+        if dedup_suffix:
+            key = f"{assignment.id}:{stage}:{dedup_suffix}:wecom"
         _add_notice(
-            db, assignment, person, "wecom", "now", now(), f"{assignment.id}:now:wecom"
+            db,
+            assignment,
+            person,
+            "wecom",
+            stage,
+            now(),
+            key,
         )
         db.flush()
         return
