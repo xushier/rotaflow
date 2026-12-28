@@ -496,6 +496,42 @@ export function importCalendar(deptId: number, file: File) {
     .then((res) => res.data)
 }
 
+/* ---------- 排班规则 ---------- */
+export type CleanMode = 'first_workday' | 'every_workday' | 'weekday'
+
+export interface ScheduleRule {
+  duty_enabled: boolean
+  duty_weekdays: number[]
+  duty_rest_only: boolean
+  clean_enabled: boolean
+  clean_mode: CleanMode
+  clean_weekdays: number[]
+}
+
+export interface ScheduleRuleResponse extends ScheduleRule {
+  clean_mode_labels: Record<string, string>
+}
+
+export function fetchScheduleRule(deptId: number) {
+  return http
+    .get<ScheduleRuleResponse>(`/api/admin/departments/${deptId}/schedule-rule`)
+    .then((res) => res.data)
+}
+
+export function updateScheduleRule(deptId: number, payload: ScheduleRule) {
+  return http
+    .put<
+      ScheduleRule & {
+        ok: boolean
+        created: number
+        assigned: number
+        unfilled: number
+        cancelled: number
+      }
+    >(`/api/admin/departments/${deptId}/schedule-rule`, payload)
+    .then((res) => res.data)
+}
+
 /* ---------- 通知设置 ---------- */
 export interface NotifyPolicy {
   id: number

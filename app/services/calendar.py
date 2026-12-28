@@ -7,15 +7,77 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import CalendarDay, HolidayDutyDay
+from ..models import CalendarDay, HolidayDutyDay, ScheduleRule
 
 WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
 TYPE_LABELS = {"work": "工作日", "rest": "休息日", "holiday": "节假日"}
 
+CLEAN_MODE_LABELS = {
+    "first_workday": "每周第一个工作日",
+    "every_workday": "每个工作日",
+    "weekday": "指定星期",
+}
+
+# 新建或未配置部门时使用的默认规则：周六值班（仅休息日），每周第一个工作日值日
+DEFAULT_RULE = {
+    "duty_enabled": True,
+    "duty_weekdays": "5",
+    "duty_rest_only": True,
+    "clean_enabled": True,
+    "clean_mode": "first_workday",
+    "clean_weekdays": "0",
+}
+
 
 def weekday_cn(day: date) -> str:
     return WEEKDAYS[day.weekday()]
+
+
+def parse_weekdays(value: str) -> set[int]:
+    """解析逗号分隔的星期配置（0=周一），忽略非法值。"""
+    result: set[int] = set()
+    for part in (value or "").split(","):
+        part = part.strip()
+        if part.isdigit() and 0 <= int(part) <= 6:
+            result.add(int(part))
+    return result
+
+
+def format_weekdays(days: list[int] | set[int]) -> str:
+    return ",".join(str(day) for day in sorted(set(days)))
+
+
+def weekdays_label(days: list[int] | set[int]) -> str:
+    labels = [WEEKDAYS[day] for day in sorted(set(days))]
+    return "、".join(labels) if labels else "未指定"
+
+
+def get_schedule_rule(db: Session, department_id: int) -> ScheduleRule | None:
+    return db.scalar(
+        select(ScheduleRule).where(ScheduleRule.department_id == department_id)
+    )
+
+
+def rule_to_dict(rule: ScheduleRule | None) -> dict:
+    """返回部门的生效规则；未配置时给出默认值。"""
+    if rule is None:
+        return {
+            "duty_enabled": DEFAULT_RULE["duty_enabled"],
+            "duty_weekdays": sorted(parse_weekdays(DEFAULT_RULE["duty_weekdays"])),
+            "duty_rest_only": DEFAULT_RULE["duty_rest_only"],
+            "clean_enabled": DEFAULT_RULE["clean_enabled"],
+            "clean_mode": DEFAULT_RULE["clean_mode"],
+            "clean_weekdays": sorted(parse_weekdays(DEFAULT_RULE["clean_weekdays"])),
+        }
+    return {
+        "duty_enabled": rule.duty_enabled,
+        "duty_weekdays": sorted(parse_weekdays(rule.duty_weekdays)),
+        "duty_rest_only": rule.duty_rest_only,
+        "clean_enabled": rule.clean_enabled,
+        "clean_mode": rule.clean_mode,
+        "clean_weekdays": sorted(parse_weekdays(rule.clean_weekdays)),
+    }
 
 
 class CalendarResolver:
@@ -49,6 +111,20 @@ class CalendarResolver:
             ).all()
         )
 
+        rule = get_schedule_rule(db, department_id)
+        self.duty_enabled = rule.duty_enabled if rule else True
+        self.duty_weekdays = (
+            parse_weekdays(rule.duty_weekdays) if rule else parse_weekdays("5")
+        )
+        self.duty_rest_only = rule.duty_rest_only if rule else True
+        self.clean_enabled = rule.clean_enabled if rule else True
+        self.clean_mode = rule.clean_mode if rule else "first_workday"
+        if self.clean_mode not in CLEAN_MODE_LABELS:
+            self.clean_mode = "first_workday"
+        self.clean_weekdays = (
+            parse_weekdays(rule.clean_weekdays) if rule else parse_weekdays("0")
+        )
+
     def day_type(self, day: date) -> str:
         if day in self.dept:
             return self.dept[day]
@@ -57,19 +133,27 @@ class CalendarResolver:
         return "rest" if day.weekday() >= 5 else "work"
 
     def is_duty(self, day: date) -> bool:
+        if not self.duty_enabled:
+            return False
         kind = self.day_type(day)
-        if kind == "rest":
-            # 周末默认只在周六安排值班；调休上班的周六按工作日处理，不排值班
-            return day.weekday() != 6
         if kind == "holiday":
-            # 假期期间的值班需在日历上手动开启
+            # 假期期间的值班在日历上按天手动开启，不受所选星期限制
             return day in self.duty_days
-        return False
+        if day.weekday() not in self.duty_weekdays:
+            return False
+        if self.duty_rest_only:
+            # 仅在休息日安排；调休上班的周六等按工作日处理，不排值班
+            return kind == "rest"
+        return True
 
     def is_clean(self, day: date) -> bool:
-        """值日：每周第一个工作日（通常周一），遇假期则顺延到假期后第一个工作日。"""
-        if self.day_type(day) != "work":
+        """值日：默认每周第一个工作日，遇假期顺延；也可按工作日或指定星期。"""
+        if not self.clean_enabled or self.day_type(day) != "work":
             return False
+        if self.clean_mode == "every_workday":
+            return True
+        if self.clean_mode == "weekday":
+            return day.weekday() in self.clean_weekdays
         if day.weekday() == 0:
             return True
         return self.day_type(day - timedelta(days=1)) != "work"

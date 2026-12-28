@@ -471,7 +471,7 @@ def generate_slots(
     if start < today:
         start = today
     if end < start:
-        return {"created": 0, "assigned": 0, "unfilled": 0}
+        return {"created": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
 
     ensure_rotations(db, department_id)
     ensure_policies(db, department_id)
@@ -498,13 +498,15 @@ def generate_slots(
         ).all()
     }
 
-    stats = {"created": 0, "assigned": 0, "unfilled": 0}
+    stats = {"created": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
     office_ids = {office.id for office in offices}
     day = start
     while day <= end:
         duty_today = resolver.is_duty(day)
         clean_today = resolver.is_clean(day)
-        _sync_day_slots(db, department_id, day, duty_today, clean_today, office_ids)
+        stats["cancelled"] += _sync_day_slots(
+            db, department_id, day, duty_today, clean_today, office_ids
+        )
         if duty_today and duty_rotation:
             slot = _get_or_create_slot(
                 db, department_id, DUTY, None, duty_rotation.id, day

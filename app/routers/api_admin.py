@@ -21,6 +21,7 @@ from ..models import (
     Person,
     Rotation,
     RotationMember,
+    ScheduleRule,
     Slot,
     SwapIOU,
     User,
@@ -224,6 +225,7 @@ def delete_department(dept_id: int, db: Session = Depends(get_db)):
     db.execute(delete(NotifyTemplate).where(NotifyTemplate.department_id == dept_id))
     db.execute(delete(CalendarDay).where(CalendarDay.department_id == dept_id))
     db.execute(delete(HolidayDutyDay).where(HolidayDutyDay.department_id == dept_id))
+    db.execute(delete(ScheduleRule).where(ScheduleRule.department_id == dept_id))
     db.execute(delete(SwapIOU).where(SwapIOU.department_id == dept_id))
     db.delete(dept)
     db.commit()
@@ -512,6 +514,7 @@ def generate(dept_id: int, payload: GenerateIn, db: Session = Depends(get_db)):
         "created": stats["created"],
         "assigned": stats["assigned"],
         "unfilled": stats["unfilled"],
+        "cancelled": stats["cancelled"],
     }
 
 

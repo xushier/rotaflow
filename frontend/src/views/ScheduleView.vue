@@ -256,7 +256,7 @@ function initial(name: string): string {
       <div>
         <h1>
           排班表
-          <HelpTip text="值班在周六与已开启值班的节假日；值日在每周第一个工作日，遇假期顺延为假期后第一天；调休上班的周六不排值班。" />
+          <HelpTip text="值班与值日是否启用、安排在哪几天，由“日历设置 → 排班规则”决定；节假日值班需在日历上按天开启。" />
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">

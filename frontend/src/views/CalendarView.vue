@@ -4,12 +4,15 @@ import { ElMessage } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import {
   fetchCalendar,
+  fetchScheduleRule,
   importCalendar,
   resetCalendarDay,
   setCalendarDay,
   setCalendarRange,
   toggleHolidayDuty,
+  updateScheduleRule,
   type CalendarDayInfo,
+  type ScheduleRule,
 } from '@/api/admin'
 import { errorMessage } from '@/api/http'
 import HelpTip from '@/components/HelpTip.vue'
@@ -27,7 +30,19 @@ const currentMonth = ref(new Date())
 const days = ref<CalendarDayInfo[]>([])
 const loading = ref(false)
 const importing = ref(false)
+const savingRule = ref(false)
 const auth = useAuthStore()
+
+const weekdayOptions = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+
+const rule = reactive<ScheduleRule>({
+  duty_enabled: true,
+  duty_weekdays: [5],
+  duty_rest_only: true,
+  clean_enabled: true,
+  clean_mode: 'first_workday',
+  clean_weekdays: [0],
+})
 
 const dayMap = computed(() => {
   const map = new Map<string, CalendarDayInfo>()
@@ -69,14 +84,73 @@ async function load(deptId: number) {
   const range = fetchRange()
   loading.value = true
   try {
-    const data = await fetchCalendar(deptId, range.start, range.end)
+    const [data, ruleData] = await Promise.all([
+      fetchCalendar(deptId, range.start, range.end),
+      fetchScheduleRule(deptId),
+    ])
     days.value = data.items
+    applyRule(ruleData)
   } catch (error: any) {
     if (error?.response?.status !== 401) {
       ElMessage.error(errorMessage(error, '日历数据加载失败'))
     }
   } finally {
     loading.value = false
+  }
+}
+
+function applyRule(data: ScheduleRule) {
+  rule.duty_enabled = data.duty_enabled
+  rule.duty_weekdays = [...data.duty_weekdays]
+  rule.duty_rest_only = data.duty_rest_only
+  rule.clean_enabled = data.clean_enabled
+  rule.clean_mode = data.clean_mode
+  rule.clean_weekdays = [...data.clean_weekdays]
+}
+
+const dutyLegend = computed(() => {
+  const labels = rule.duty_weekdays.length
+    ? rule.duty_weekdays.map((day) => weekdayOptions[day]).join('、')
+    : '未选择'
+  return rule.duty_rest_only ? `${labels} · 休息日值班` : `${labels} · 值班`
+})
+
+const cleanLegend = computed(() => {
+  if (!rule.clean_enabled) return '已关闭'
+  if (rule.clean_mode === 'every_workday') return '每个工作日'
+  if (rule.clean_mode === 'weekday') {
+    const labels = rule.clean_weekdays.length
+      ? rule.clean_weekdays.map((day) => weekdayOptions[day]).join('、')
+      : '未选择'
+    return `${labels}（工作日）`
+  }
+  return '每周首个工作日 / 假期后首日'
+})
+
+async function saveRule() {
+  const deptId = deptStore.currentId
+  if (!deptId) return
+  if (rule.duty_enabled && !rule.duty_weekdays.length) {
+    ElMessage.warning('请至少选择一个值班日')
+    return
+  }
+  if (rule.clean_enabled && rule.clean_mode === 'weekday' && !rule.clean_weekdays.length) {
+    ElMessage.warning('请至少选择一个值日星期')
+    return
+  }
+  savingRule.value = true
+  try {
+    const result = await updateScheduleRule(deptId, { ...rule })
+    applyRule(result)
+    const parts: string[] = []
+    if (result.created) parts.push(`新增 ${result.created} 个班次`)
+    if (result.cancelled) parts.push(`取消 ${result.cancelled} 个班次`)
+    ElMessage.success(parts.length ? `规则已保存，${parts.join('，')}` : '规则已保存')
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '保存规则失败'))
+  } finally {
+    savingRule.value = false
   }
 }
 
@@ -96,6 +170,11 @@ function info(day: string): CalendarDayInfo | undefined {
 
 function dayNum(day: string): number {
   return Number(day.slice(8))
+}
+
+function isDutyDay(day: string): boolean {
+  const current = info(day)
+  return !!current && (current.is_duty || current.holiday_duty)
 }
 
 function tagType(dayType: string): 'success' | 'warning' | 'danger' {
@@ -253,7 +332,7 @@ const typeOptions = [
       <div>
         <h1>
           日历设置
-          <HelpTip text="值日为每周第一个工作日（通常周一），遇假期顺延为假期后第一个工作日；周六值班，调休上班的周六不排；节假日值班需手动开启。" />
+          <HelpTip text="值班与值日可分别开关，并在“排班规则”中指定日期；节假日值班需在日历上按天开启。" />
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
@@ -268,12 +347,96 @@ const typeOptions = [
       </div>
     </div>
 
+    <div class="panel card rule-card">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">
+            排班规则
+            <HelpTip text="按部门设置值班与值日是否启用、安排在哪几天；保存后自动补齐或取消未来班次，历史记录不受影响。" />
+          </div>
+          <div class="panel-sub">值班与值日互不影响，可分别开关和指定日期</div>
+        </div>
+        <el-button v-if="auth.canEdit" type="primary" :loading="savingRule" @click="saveRule">
+          保存规则
+        </el-button>
+      </div>
+      <div class="panel-body rule-body">
+        <div class="rule-row">
+          <div class="rule-name">
+            <el-switch v-model="rule.duty_enabled" :disabled="!auth.canEdit" />
+            <span>值班</span>
+          </div>
+          <div v-if="rule.duty_enabled" class="rule-controls">
+            <span class="rule-hint">安排于</span>
+            <el-select
+              v-model="rule.duty_weekdays"
+              multiple
+              collapse-tags
+              collapse-tags-tooltip
+              class="weekday-select"
+              :disabled="!auth.canEdit"
+            >
+              <el-option
+                v-for="(label, index) in weekdayOptions"
+                :key="label"
+                :label="label"
+                :value="index"
+              />
+            </el-select>
+            <el-checkbox v-model="rule.duty_rest_only" :disabled="!auth.canEdit">
+              仅在休息日
+            </el-checkbox>
+            <HelpTip
+              text="开启“仅在休息日”时，所选星期只有被标记为休息日才安排值班，调休上班不排；关闭后所选星期均安排值班。节假日值班仍在日历上按天开启。"
+            />
+          </div>
+          <span v-else class="rule-hint">已关闭，不再生成值班班次</span>
+        </div>
+        <div class="rule-row">
+          <div class="rule-name">
+            <el-switch v-model="rule.clean_enabled" :disabled="!auth.canEdit" />
+            <span>值日</span>
+          </div>
+          <div v-if="rule.clean_enabled" class="rule-controls">
+            <el-radio-group v-model="rule.clean_mode" :disabled="!auth.canEdit">
+              <el-radio-button value="first_workday">每周第一个工作日</el-radio-button>
+              <el-radio-button value="every_workday">每个工作日</el-radio-button>
+              <el-radio-button value="weekday">指定星期</el-radio-button>
+            </el-radio-group>
+            <el-select
+              v-if="rule.clean_mode === 'weekday'"
+              v-model="rule.clean_weekdays"
+              multiple
+              collapse-tags
+              collapse-tags-tooltip
+              class="weekday-select"
+              :disabled="!auth.canEdit"
+            >
+              <el-option
+                v-for="(label, index) in weekdayOptions"
+                :key="label"
+                :label="label"
+                :value="index"
+              />
+            </el-select>
+            <HelpTip
+              text="值日按办公室分别轮转，仅本办公室人员参与；“每周第一个工作日”遇假期会自动顺延到假期后第一个工作日。"
+            />
+          </div>
+          <span v-else class="rule-hint">已关闭，不再生成值日班次</span>
+        </div>
+      </div>
+    </div>
+
     <div class="panel card">
       <div class="legend">
         <el-tag type="success" effect="light" size="small" round>工作日</el-tag>
-        <el-tag type="warning" effect="light" size="small" round>周六 · 值班</el-tag>
+        <el-tag v-if="rule.duty_enabled" type="warning" effect="light" size="small" round>
+          {{ dutyLegend }}
+        </el-tag>
+        <el-tag v-else type="info" effect="light" size="small" round>值班已关闭</el-tag>
         <el-tag type="danger" effect="light" size="small" round>节假日 · 需开启值班</el-tag>
-        <span class="legend-note">值日：每周首个工作日 / 假期后首日</span>
+        <span class="legend-note">值日：{{ cleanLegend }}</span>
         <span class="legend-stats">
           本月：工作日 {{ monthSummary.work }} 天 · 休息日 {{ monthSummary.rest }} 天 ·
           节假日 {{ monthSummary.holiday }} 天 · 自定义 {{ monthSummary.custom }} 天
@@ -292,6 +455,8 @@ const typeOptions = [
                 'is-out': !inCurrentMonth(data.day),
                 'is-custom': info(data.day)?.overridden,
                 'is-readonly': !auth.canEdit,
+                'is-rest-day': info(data.day)?.day_type === 'rest' && !isDutyDay(data.day),
+                'is-duty-day': isDutyDay(data.day),
               }"
               :title="cellTip(data.day)"
               @click.stop="auth.canEdit && openDay(data.day)"
@@ -499,6 +664,47 @@ const typeOptions = [
   border-left: 1px solid var(--line);
 }
 
+.rule-card {
+  margin-bottom: 16px;
+}
+
+.rule-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.rule-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rule-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 84px;
+  font-weight: 600;
+}
+
+.rule-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rule-hint {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.weekday-select {
+  width: 190px;
+}
+
 .calendar-wrap {
   padding: 8px 14px 16px;
 }
@@ -546,15 +752,6 @@ const typeOptions = [
   vertical-align: top;
 }
 
-/* 周六（值班日）淡琥珀底，周日淡灰底，一眼区分周末 */
-.calendar-wrap :deep(.el-calendar-table tbody td:nth-child(6)) {
-  background: rgba(245, 158, 11, 0.08);
-}
-
-.calendar-wrap :deep(.el-calendar-table tbody td:nth-child(7)) {
-  background: rgba(100, 116, 139, 0.08);
-}
-
 /* 非本月日期压暗，明确当前月份范围 */
 .calendar-wrap :deep(.el-calendar-table td.prev-month),
 .calendar-wrap :deep(.el-calendar-table td.next-month) {
@@ -594,6 +791,15 @@ const typeOptions = [
 
 .cal-cell:hover {
   background: var(--hover-bg);
+}
+
+/* 值班日淡琥珀底，其余休息日淡灰底，随排班规则变化 */
+.cal-cell.is-rest-day {
+  background: rgba(100, 116, 139, 0.08);
+}
+
+.cal-cell.is-duty-day {
+  background: rgba(245, 158, 11, 0.08);
 }
 
 .cal-head {
@@ -694,6 +900,18 @@ const typeOptions = [
 }
 
 @media (max-width: 767px) {
+  .rule-row {
+    align-items: flex-start;
+  }
+
+  .rule-name {
+    min-width: 72px;
+  }
+
+  .weekday-select {
+    width: 100%;
+  }
+
   .legend {
     padding: 12px 14px;
   }

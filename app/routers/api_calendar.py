@@ -7,19 +7,23 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from ..config import now
+from ..config import now, settings
 from ..db import get_db
-from ..models import CalendarDay, Department, HolidayDutyDay
+from ..models import CalendarDay, Department, HolidayDutyDay, ScheduleRule
 from ..services.calendar import (
+    CLEAN_MODE_LABELS,
     TYPE_LABELS,
     CalendarResolver,
+    format_weekdays,
+    get_schedule_rule,
     parse_calendar_csv,
+    rule_to_dict,
     set_day_range,
     set_day_type,
     toggle_holiday_duty,
     weekday_cn,
 )
-from ..services.planning import sync_calendar_days
+from ..services.planning import generate_slots, sync_calendar_days
 from ..security import require_editor, require_user
 
 router = APIRouter(
@@ -42,6 +46,15 @@ class RangeIn(BaseModel):
 
 class HolidayDutyIn(BaseModel):
     day: date
+
+
+class ScheduleRuleIn(BaseModel):
+    duty_enabled: bool = True
+    duty_weekdays: list[int] = [5]
+    duty_rest_only: bool = True
+    clean_enabled: bool = True
+    clean_mode: str = "first_workday"
+    clean_weekdays: list[int] = [0]
 
 
 def _department(db: Session, dept_id: int) -> Department:
@@ -260,6 +273,67 @@ def update_holiday_duty(
     else:
         db.commit()
     return {"ok": True, "enabled": enabled, "cancelled": cancelled}
+
+
+@router.get("/departments/{dept_id}/schedule-rule")
+def read_schedule_rule(dept_id: int, db: Session = Depends(get_db)):
+    _department(db, dept_id)
+    return {
+        "department": {"id": dept_id},
+        "clean_mode_labels": CLEAN_MODE_LABELS,
+        **rule_to_dict(get_schedule_rule(db, dept_id)),
+    }
+
+
+@router.put(
+    "/departments/{dept_id}/schedule-rule",
+    dependencies=[Depends(require_editor)],
+)
+def update_schedule_rule(
+    dept_id: int, payload: ScheduleRuleIn, db: Session = Depends(get_db)
+):
+    _department(db, dept_id)
+
+    duty_days = sorted(set(payload.duty_weekdays))
+    clean_days = sorted(set(payload.clean_weekdays))
+    if any(day < 0 or day > 6 for day in duty_days + clean_days):
+        raise HTTPException(status_code=400, detail="星期取值应为 0-6")
+    if payload.clean_mode not in CLEAN_MODE_LABELS:
+        raise HTTPException(status_code=400, detail="值日规则无效")
+    if payload.duty_enabled and not duty_days:
+        raise HTTPException(status_code=400, detail="请至少选择一个值班日")
+    if (
+        payload.clean_enabled
+        and payload.clean_mode == "weekday"
+        and not clean_days
+    ):
+        raise HTTPException(status_code=400, detail="请至少选择一个值日星期")
+
+    rule = get_schedule_rule(db, dept_id)
+    if rule is None:
+        rule = ScheduleRule(department_id=dept_id)
+        db.add(rule)
+    rule.duty_enabled = payload.duty_enabled
+    rule.duty_weekdays = format_weekdays(duty_days)
+    rule.duty_rest_only = payload.duty_rest_only
+    rule.clean_enabled = payload.clean_enabled
+    rule.clean_mode = payload.clean_mode
+    rule.clean_weekdays = format_weekdays(clean_days)
+    db.flush()
+
+    # 规则变化后按新规则补齐未来班次，并取消不再适用的班次
+    today = now().date()
+    stats = generate_slots(
+        db, dept_id, today, today + timedelta(days=settings.plan_horizon_days)
+    )
+    return {
+        "ok": True,
+        "created": stats["created"],
+        "assigned": stats["assigned"],
+        "unfilled": stats["unfilled"],
+        "cancelled": stats["cancelled"],
+        **rule_to_dict(rule),
+    }
 
 
 @router.post(

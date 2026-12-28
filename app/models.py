@@ -111,6 +111,25 @@ class HolidayDutyDay(Base):
     note: Mapped[str] = mapped_column(String(200), default="")
 
 
+class ScheduleRule(Base):
+    """部门排班规则：值班 / 值日开关与安排日期。"""
+
+    __tablename__ = "schedule_rules"
+    __table_args__ = (UniqueConstraint("department_id", name="uq_schedule_rule_dept"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"), index=True)
+    duty_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 值班星期，逗号分隔的 0-6（0=周一），默认仅周六
+    duty_weekdays: Mapped[str] = mapped_column(String(20), default="5")
+    # 开启时仅所选星期的休息日安排值班；关闭则所选星期均安排
+    duty_rest_only: Mapped[bool] = mapped_column(Boolean, default=True)
+    clean_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # first_workday / every_workday / weekday
+    clean_mode: Mapped[str] = mapped_column(String(20), default="first_workday")
+    clean_weekdays: Mapped[str] = mapped_column(String(20), default="0")
+
+
 class Slot(Base):
     __tablename__ = "slots"
     __table_args__ = (
