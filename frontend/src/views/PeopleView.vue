@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  ArrowDown,
-  ArrowUp,
   Delete,
   OfficeBuilding,
   Plus,
+  Rank,
   Search,
   Upload,
 } from '@element-plus/icons-vue'
+import Sortable from 'sortablejs'
 import {
   createOffice,
   createPerson,
@@ -88,6 +88,8 @@ async function load(deptId: number) {
     }
   } finally {
     loading.value = false
+    await nextTick()
+    initSortable()
   }
 }
 
@@ -109,28 +111,75 @@ const orderIndex = computed(() => {
 })
 
 const reordering = ref(false)
+const tableWrap = ref<HTMLElement | null>(null)
+let sortable: Sortable | null = null
 
-async function movePerson(row: PersonRow, delta: number) {
+// 拖动排序仅在未筛选时启用，避免局部顺序与全量顺序混淆
+const dragDisabled = computed(
+  () => !auth.canEdit || filtered.value.length !== items.value.length,
+)
+
+const dragTip = computed(() =>
+  dragDisabled.value ? '清空搜索与办公室筛选后可拖动排序' : '拖动调整轮转顺序',
+)
+
+function initSortable() {
+  if (sortable || !tableWrap.value) return
+  const tbody = tableWrap.value.querySelector(
+    '.el-table__body-wrapper tbody',
+  ) as HTMLElement | null
+  if (!tbody) return
+  sortable = Sortable.create(tbody, {
+    animation: 160,
+    handle: '.drag-handle',
+    ghostClass: 'drag-ghost',
+    disabled: dragDisabled.value,
+    onEnd: (event) => {
+      const { oldIndex, newIndex } = event
+      if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) {
+        return
+      }
+      void applyDragOrder(oldIndex, newIndex)
+    },
+  })
+}
+
+async function applyDragOrder(oldIndex: number, newIndex: number) {
   const deptId = deptStore.currentId
-  if (!deptId || reordering.value) return
-  const list = filtered.value
-  const index = list.findIndex((person) => person.id === row.id)
-  const neighbor = list[index + delta]
-  if (index < 0 || !neighbor) return
+  if (!deptId) return
+  if (dragDisabled.value) {
+    reload()
+    return
+  }
   const ids = items.value.map((person) => person.id)
-  const a = ids.indexOf(row.id)
-  const b = ids.indexOf(neighbor.id)
-  ;[ids[a], ids[b]] = [ids[b], ids[a]]
+  const [moved] = ids.splice(oldIndex, 1)
+  ids.splice(newIndex, 0, moved)
   reordering.value = true
   try {
     await reorderPeople(deptId, ids)
+    ElMessage.success('轮转顺序已更新')
     reload()
   } catch (error) {
     ElMessage.error(errorMessage(error, '调整顺序失败'))
+    reload()
   } finally {
     reordering.value = false
   }
 }
+
+watch([dragDisabled, reordering], ([disabled, busy]) => {
+  sortable?.option('disabled', disabled || busy)
+})
+
+onMounted(async () => {
+  await nextTick()
+  initSortable()
+})
+
+onBeforeUnmount(() => {
+  sortable?.destroy()
+  sortable = null
+})
 
 /* ---------- 新增 / 编辑人员 ---------- */
 const personDialog = reactive({
@@ -168,6 +217,27 @@ function openEditPerson(row: PersonRow) {
   personDialog.visible = true
 }
 
+async function confirmDuplicateName(name: string): Promise<boolean> {
+  const same = items.value.filter((person) => person.name === name)
+  if (!same.length) return true
+  const detail = same
+    .map(
+      (person) =>
+        `${person.office_name || '未分组'}${person.active ? '' : '（已停用）'}`,
+    )
+    .join('、')
+  try {
+    await ElMessageBox.confirm(
+      `已存在同名人员“${name}”（${detail}），仍要添加吗？`,
+      '存在同名人员',
+      { type: 'warning', confirmButtonText: '仍然添加', cancelButtonText: '取消' },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function submitPerson() {
   const deptId = deptStore.currentId
   if (!deptId) return
@@ -178,6 +248,9 @@ async function submitPerson() {
   }
   if (!personDialog.office_id) {
     ElMessage.warning('请选择办公室')
+    return
+  }
+  if (personDialog.mode === 'create' && !(await confirmDuplicateName(name))) {
     return
   }
   personDialog.submitting = true
@@ -415,7 +488,7 @@ const kindOptions = [
       <div>
         <h1>
           人员管理
-          <HelpTip text="维护人员与所属办公室；支持 CSV / Excel 导入。" />
+          <HelpTip text="维护人员与所属办公室；拖动“轮转序”前的图标可调整顺序，支持 CSV / Excel 导入。" />
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
@@ -467,10 +540,11 @@ const kindOptions = [
             <span class="faint toolbar-count">共 {{ filtered.length }} 人</span>
           </div>
 
-          <div class="table-wrap">
+          <div ref="tableWrap" class="table-wrap">
             <el-table
               v-loading="loading"
               :data="filtered"
+              row-key="id"
               empty-text="暂无人员，请新增或导入"
               style="width: 100%"
             >
@@ -485,9 +559,19 @@ const kindOptions = [
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="轮转序" width="76" align="center">
+              <el-table-column label="轮转序" width="96" align="center">
                 <template #default="{ row }">
-                  <span class="order-no">{{ orderIndex.get(row.id) }}</span>
+                  <div class="order-cell">
+                    <el-icon
+                      v-if="auth.canEdit"
+                      class="drag-handle"
+                      :class="{ disabled: dragDisabled }"
+                      :title="dragTip"
+                    >
+                      <Rank />
+                    </el-icon>
+                    <span class="order-no">{{ orderIndex.get(row.id) }}</span>
+                  </div>
                 </template>
               </el-table-column>
               <el-table-column label="办公室" width="120">
@@ -529,29 +613,13 @@ const kindOptions = [
               <el-table-column
                 v-if="auth.canEdit"
                 label="操作"
-                width="214"
+                width="152"
                 align="right"
                 fixed="right"
                 class-name="action-cell"
               >
-                <template #default="{ row, $index }">
+                <template #default="{ row }">
                   <div class="action-buttons">
-                    <el-button
-                      size="small"
-                      text
-                      :icon="ArrowUp"
-                      :disabled="$index === 0 || reordering"
-                      title="上移"
-                      @click="movePerson(row, -1)"
-                    />
-                    <el-button
-                      size="small"
-                      text
-                      :icon="ArrowDown"
-                      :disabled="$index === filtered.length - 1 || reordering"
-                      title="下移"
-                      @click="movePerson(row, 1)"
-                    />
                     <el-button size="small" type="primary" plain @click="openEditPerson(row)">
                       编辑
                     </el-button>
@@ -667,8 +735,14 @@ const kindOptions = [
           <el-input v-model="personDialog.phone" placeholder="用于短信提醒" maxlength="20" />
         </el-form-item>
         <el-form-item label="企微 UserID">
-          <el-input v-model="personDialog.wecom_userid" placeholder="用于群机器人 @ 提醒" maxlength="60" />
-          <HelpTip text="企业微信管理后台 → 通讯录 → 成员详情里的「账号」；群机器人 @ 提醒使用。" />
+          <div class="field-inline">
+            <el-input
+              v-model="personDialog.wecom_userid"
+              placeholder="用于群机器人 @ 提醒"
+              maxlength="60"
+            />
+            <HelpTip text="企业微信管理后台 → 通讯录 → 成员详情里的「账号」；群机器人 @ 提醒使用。" />
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -926,6 +1000,47 @@ const kindOptions = [
   color: var(--text-muted);
   margin: 4px 0 10px;
   padding-top: 4px;
+}
+
+.order-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drag-handle {
+  cursor: grab;
+  color: var(--text-faint);
+}
+
+.drag-handle:hover {
+  color: var(--brand);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.drag-handle.disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* SortableJS 拖动中的行占位样式 */
+:deep(.drag-ghost) {
+  opacity: 0.45;
+  background: var(--el-fill-color-light);
+}
+
+.field-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.field-inline :deep(.el-input) {
+  flex: 1;
 }
 
 .order-no {

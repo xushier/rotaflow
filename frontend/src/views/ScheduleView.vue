@@ -35,7 +35,8 @@ function defaultRange(): [string, string] {
   const start = new Date()
   start.setHours(0, 0, 0, 0)
   const end = new Date(start)
-  end.setDate(end.getDate() + 13)
+  // 默认展示未来两个月（约 60 天）的班次
+  end.setDate(end.getDate() + 60)
   return [toISO(start), toISO(end)]
 }
 
