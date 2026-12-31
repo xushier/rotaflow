@@ -275,6 +275,15 @@ def _assign_from_rotation(
     count = len(members)
     member_ids = {m.person_id for m in members if m.active}
 
+    # 手动多排过的人员，轮到其值班时跳过；欠班次数可累计
+    rotation.cursor = rotation.cursor % count
+    for _ in range(count):
+        member = members[rotation.cursor]
+        if not member.active or member.skip_credits <= 0:
+            break
+        member.skip_credits -= 1
+        rotation.cursor = (rotation.cursor + 1) % count
+
     for offset in range(count):
         index = (rotation.cursor + offset) % count
         member = members[index]
@@ -366,7 +375,8 @@ def _get_or_create_slot(
     office_id: int | None,
     rotation_id: int,
     day: date,
-) -> Slot:
+    reopen_manual: bool = True,
+) -> tuple[Slot, str, int | None]:
     stmt = select(Slot).where(
         Slot.department_id == department_id,
         Slot.duty_type == duty_type,
@@ -388,12 +398,27 @@ def _get_or_create_slot(
         )
         db.add(slot)
         db.flush()
-    elif slot.status in ("cancelled_calendar", "cancelled", "deleted"):
-        # 生成排班时把这些班次重新打开：日历取消的班次只在当天重新需要值班/值日时才会走到这里，
-        # 手动取消 / 删除的班次则按轮转顺序重新指派
+        return slot, "created", None
+    if slot.status == "cancelled_calendar" or (
+        reopen_manual and slot.status in ("cancelled", "deleted")
+    ):
+        # 日历取消的班次在当天重新需要值班/值日时恢复；
+        # 手动取消 / 删除的班次只在“生成排班”时按轮转重新指派
+        restored_person_id = None
+        if slot.status == "cancelled_calendar":
+            restored_person_id = db.scalar(
+                select(Assignment.person_id)
+                .where(
+                    Assignment.slot_id == slot.id,
+                    Assignment.status == "cancelled",
+                    Assignment.note == "日历变更，自动取消",
+                )
+                .order_by(Assignment.id.desc())
+            )
         slot.status = "open"
         slot.current_assignment_id = None
-    return slot
+        return slot, "reopened", restored_person_id
+    return slot, "existing", None
 
 
 def _cancel_slot_for_calendar(db: Session, slot: Slot) -> None:
@@ -439,38 +464,31 @@ def _sync_day_slots(
     return cancelled
 
 
+def _restore_or_assign(
+    db: Session, slot: Slot, person_id: int | None
+) -> Assignment | None:
+    """恢复被日历取消的班次时优先还给原人员，原人员不可用时再按轮转补人。"""
+    if person_id:
+        person = db.get(Person, person_id)
+        if person is not None and _person_ok(db, slot, person):
+            return create_assignment(db, slot, person, "rotation")
+    return assign_slot(db, slot)
+
+
 def sync_calendar_days(
     db: Session, department_id: int, start: date, end: date
-) -> int:
-    """日历调整后同步班次：取消不再适用的班次，返回取消数量。"""
-    if end < start:
-        return 0
-    offices = db.scalars(
-        select(Office).where(
-            Office.department_id == department_id, Office.active.is_(True)
-        )
-    ).all()
-    office_ids = {office.id for office in offices}
-    resolver = CalendarResolver(db, department_id, start, end)
-    cancelled = 0
-    day = start
-    while day <= end:
-        cancelled += _sync_day_slots(
-            db,
-            department_id,
-            day,
-            resolver.is_duty(day),
-            resolver.is_clean(day),
-            office_ids,
-        )
-        day += timedelta(days=1)
-    db.commit()
-    return cancelled
+) -> dict[str, int]:
+    """日历调整后同步班次：取消不再适用的班次，恢复重新需要的班次并指派人员。
 
+    只恢复因日历取消的班次；手动取消 / 删除的班次仍需要点“生成排班”才会重新指派。
+    """
+    if end < start:
+        return {"created": 0, "restored": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
+    return generate_slots(db, department_id, start, end, reopen_manual=False)
 
 
 def generate_slots(
-    db: Session, department_id: int, start: date, end: date
+    db: Session, department_id: int, start: date, end: date, reopen_manual: bool = True
 ) -> dict[str, int]:
     department = db.get(Department, department_id)
     if department is None:
@@ -479,7 +497,7 @@ def generate_slots(
     if start < today:
         start = today
     if end < start:
-        return {"created": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
+        return {"created": 0, "restored": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
 
     ensure_rotations(db, department_id)
     ensure_policies(db, department_id)
@@ -506,7 +524,7 @@ def generate_slots(
         ).all()
     }
 
-    stats = {"created": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
+    stats = {"created": 0, "restored": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
     office_ids = {office.id for office in offices}
     day = start
     while day <= end:
@@ -516,26 +534,30 @@ def generate_slots(
             db, department_id, day, duty_today, clean_today, office_ids
         )
         if duty_today and duty_rotation:
-            slot = _get_or_create_slot(
-                db, department_id, DUTY, None, duty_rotation.id, day
+            slot, state, restored_person_id = _get_or_create_slot(
+                db, department_id, DUTY, None, duty_rotation.id, day, reopen_manual
             )
-            if slot.status == "open":
+            if state == "created":
                 stats["created"] += 1
+            elif state == "reopened":
+                stats["restored"] += 1
             if not slot.current_assignment_id and slot.status in ("open", "unfilled"):
-                assignment = assign_slot(db, slot)
+                assignment = _restore_or_assign(db, slot, restored_person_id)
                 stats["assigned" if assignment else "unfilled"] += 1
         if clean_today:
             for office in offices:
                 rotation = clean_rotations.get(office.id)
                 if rotation is None:
                     continue
-                slot = _get_or_create_slot(
-                    db, department_id, CLEAN, office.id, rotation.id, day
+                slot, state, restored_person_id = _get_or_create_slot(
+                    db, department_id, CLEAN, office.id, rotation.id, day, reopen_manual
                 )
-                if slot.status == "open":
+                if state == "created":
                     stats["created"] += 1
+                elif state == "reopened":
+                    stats["restored"] += 1
                 if not slot.current_assignment_id and slot.status in ("open", "unfilled"):
-                    assignment = assign_slot(db, slot)
+                    assignment = _restore_or_assign(db, slot, restored_person_id)
                     stats["assigned" if assignment else "unfilled"] += 1
         day += timedelta(days=1)
 
@@ -598,7 +620,14 @@ def replan_future(
     today = now().date()
     if start < today:
         start = today
-    empty = {"cleared": 0, "created": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
+    empty = {
+        "cleared": 0,
+        "created": 0,
+        "restored": 0,
+        "assigned": 0,
+        "unfilled": 0,
+        "cancelled": 0,
+    }
     if end < start:
         return empty
 
@@ -637,10 +666,81 @@ def replan_future(
         select(Rotation).where(Rotation.department_id == department_id)
     ).all():
         rotation.cursor = 0
+        db.execute(
+            update(RotationMember)
+            .where(RotationMember.rotation_id == rotation.id)
+            .values(skip_credits=0)
+        )
     db.flush()
 
     stats = generate_slots(db, department_id, start, end)
     return {"cleared": cleared, **stats}
+
+
+def _swap_rotation_turn(
+    db: Session, slot: Slot, old: Assignment | None, person: Person
+) -> bool:
+    """把新人员下一个到期的轮值班次让给被替换的人员。
+
+    优先处理"提前值班"：新人员提前值了，其本轮后续班次顺延给被替换的人，
+    这样本轮人人各值一次，不必等到下一轮再补偿。
+    """
+    if old is None or old.person_id == person.id:
+        return False
+    if old.source != "rotation":
+        return False
+    old_person = db.get(Person, old.person_id)
+    if old_person is None:
+        return False
+
+    candidates = db.scalars(
+        select(Slot)
+        .join(Assignment, Assignment.id == Slot.current_assignment_id)
+        .where(
+            Slot.rotation_id == slot.rotation_id,
+            Slot.day > slot.day,
+            Slot.status != "deleted",
+            Assignment.person_id == person.id,
+            Assignment.status == "pending",
+            Assignment.source == "rotation",
+        )
+        .order_by(Slot.day)
+    ).all()
+    for candidate in candidates:
+        if not _person_ok(db, candidate, old_person):
+            continue
+        replaced = db.get(Assignment, candidate.current_assignment_id)
+        replaced.status = "cancelled"
+        replaced.note = "手动调整后顺延给被替换人员"
+        db.execute(delete(Notice).where(Notice.assignment_id == replaced.id))
+        db.add(
+            AssignmentEvent(
+                assignment_id=replaced.id,
+                event_type="cancelled_by_admin",
+                detail="rotation_turn_swap",
+            )
+        )
+        candidate.current_assignment_id = None
+        candidate.status = "open"
+        db.flush()
+        create_assignment(db, candidate, old_person, "rotation")
+        return True
+    return False
+
+
+def _credit_extra_service(db: Session, slot: Slot, person: Person) -> None:
+    """无法交换时记一次欠班：后续轮转轮到该人员时跳过一次。"""
+    rotation = db.get(Rotation, slot.rotation_id)
+    if rotation is None:
+        return
+    member = db.scalar(
+        select(RotationMember).where(
+            RotationMember.rotation_id == rotation.id,
+            RotationMember.person_id == person.id,
+        )
+    )
+    if member is not None:
+        member.skip_credits += 1
 
 
 def reassign_slot(
@@ -658,14 +758,15 @@ def reassign_slot(
     if has_conflict(db, person.id, slot.day, slot.current_assignment_id):
         return None, "该人员当天已有其他班次"
 
+    previous: Assignment | None = None
     if slot.current_assignment_id:
-        current = db.get(Assignment, slot.current_assignment_id)
-        if current:
-            current.status = "cancelled"
-            current.note = f"{actor}手工调整"
+        previous = db.get(Assignment, slot.current_assignment_id)
+        if previous:
+            previous.status = "cancelled"
+            previous.note = f"{actor}手工调整"
             db.add(
                 AssignmentEvent(
-                    assignment_id=current.id,
+                    assignment_id=previous.id,
                     event_type="cancelled_by_admin",
                     detail=f"actor={actor}",
                 )
@@ -678,6 +779,15 @@ def reassign_slot(
             detail=f"actor={actor}",
         )
     )
+    # 手动调整后维持轮转公平：提前值班的人本轮跳过，已值过又补值的人记欠班
+    if previous is not None and previous.person_id == person.id:
+        pass  # 没有换人，轮次不变
+    elif previous is not None and previous.source != "rotation":
+        pass  # 原本不是轮值班次，不涉及轮转公平
+    elif slot.day < now().date():
+        pass  # 历史班次只做记录，不再调整未来轮转
+    elif not _swap_rotation_turn(db, slot, previous, person):
+        _credit_extra_service(db, slot, person)
     db.commit()
     return assignment, ""
 

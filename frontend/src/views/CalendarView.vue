@@ -125,6 +125,7 @@ async function saveRule() {
     applyRule(result)
     const parts: string[] = []
     if (result.created) parts.push(`新增 ${result.created} 个班次`)
+    if (result.restored) parts.push(`恢复 ${result.restored} 个班次`)
     if (result.cancelled) parts.push(`取消 ${result.cancelled} 个班次`)
     ElMessage.success(parts.length ? `规则已保存，${parts.join('，')}` : '规则已保存')
     reload()
@@ -226,16 +227,27 @@ function cellLines(day: string): CellLine[] {
 }
 
 function sourceMark(item?: CalendarDayInfo): string {
-  if (!item || item.source_kind === 'system') return ''
+  if (!item) return ''
   if (item.source_kind === 'csv') return '导'
-  if (item.source_kind === 'builtin') return '内'
-  return '自'
+  if (item.source_kind === 'manual') return '自'
+  return ''
+}
+
+/** 格子右上角小字：优先显示节日，否则显示农历 */
+function cellNote(day: string): { text: string; festival: boolean } {
+  const current = info(day)
+  if (!current) return { text: '', festival: false }
+  if (current.festival) return { text: current.festival, festival: true }
+  return { text: current.lunar, festival: false }
 }
 
 function cellTip(day: string): string {
   const current = info(day)
   if (!current) return ''
-  const parts = [current.weekday, current.source]
+  const parts = [current.weekday]
+  if (current.lunar) parts.push(`农历${current.lunar}`)
+  if (current.festival && current.festival !== current.lunar) parts.push(current.festival)
+  parts.push(current.source)
   if (current.overridden) parts.push(`默认 ${current.base_type_label}`)
   if (current.assignees.length) {
     parts.push(
@@ -253,6 +265,19 @@ function cellTip(day: string): string {
   return parts.join(' · ')
 }
 
+/** 日历调整后统一提示取消 / 恢复 / 指派的班次数量 */
+function syncMessage(prefix: string, result: {
+  cancelled: number
+  restored: number
+  assigned: number
+}): string {
+  const parts: string[] = []
+  if (result.restored) parts.push(`恢复 ${result.restored} 个班次`)
+  if (result.cancelled) parts.push(`取消 ${result.cancelled} 个班次`)
+  if (result.assigned) parts.push(`指派 ${result.assigned} 人`)
+  return parts.length ? `${prefix}，${parts.join('，')}` : prefix
+}
+
 /* ---------- 单日设置 ---------- */
 const dayDialog = reactive({
   visible: false,
@@ -264,6 +289,8 @@ const dayDialog = reactive({
   source: '',
   baseTypeLabel: '',
   overridden: false,
+  lunar: '',
+  festival: '',
 })
 
 function openDay(day: string) {
@@ -276,6 +303,8 @@ function openDay(day: string) {
   dayDialog.source = current.source
   dayDialog.baseTypeLabel = current.base_type_label
   dayDialog.overridden = current.overridden
+  dayDialog.lunar = current.lunar
+  dayDialog.festival = current.festival
   dayDialog.visible = true
 }
 
@@ -286,19 +315,25 @@ async function submitDay() {
   try {
     const before = info(dayDialog.day)
     const result = await setCalendarDay(deptId, dayDialog.day, dayDialog.type)
-    let cancelled = result.cancelled
+    let extra = { cancelled: 0, restored: 0, assigned: 0 }
     if (
       dayDialog.type === 'holiday' &&
       before &&
       dayDialog.holidayDuty !== before.holiday_duty
     ) {
       const toggle = await toggleHolidayDuty(deptId, dayDialog.day)
-      cancelled += toggle.cancelled
+      extra = {
+        cancelled: toggle.cancelled,
+        restored: toggle.restored,
+        assigned: toggle.assigned,
+      }
     }
     ElMessage.success(
-      cancelled > 0
-        ? `已更新日历，取消 ${cancelled} 个不再适用的班次`
-        : '已更新日历',
+      syncMessage('已更新日历', {
+        cancelled: result.cancelled + extra.cancelled,
+        restored: result.restored + extra.restored,
+        assigned: result.assigned + extra.assigned,
+      }),
     )
     dayDialog.visible = false
     reload()
@@ -314,11 +349,7 @@ async function resetDay(day: string) {
   if (!deptId) return
   try {
     const result = await resetCalendarDay(deptId, day)
-    ElMessage.success(
-      result.cancelled > 0
-        ? `已恢复默认，取消 ${result.cancelled} 个不再适用的班次`
-        : '已恢复默认',
-    )
+    ElMessage.success(syncMessage('已恢复默认', result))
     dayDialog.visible = false
     reload()
   } catch (error) {
@@ -343,11 +374,7 @@ async function applyBatch() {
   batch.submitting = true
   try {
     const result = await setCalendarRange(deptId, batch.range[0], batch.range[1], batch.type)
-    ElMessage.success(
-      result.cancelled > 0
-        ? `已设置 ${result.days} 天，取消 ${result.cancelled} 个不再适用的班次`
-        : `已设置 ${result.days} 天`,
-    )
+    ElMessage.success(syncMessage(`已设置 ${result.days} 天`, result))
     reload()
   } catch (error) {
     ElMessage.error(errorMessage(error, '批量设置失败'))
@@ -364,7 +391,10 @@ async function handleImport(options: { file: File }) {
   try {
     const result = await importCalendar(deptId, options.file)
     ElMessage.success(
-      `导入完成：${result.imported} 天，跳过 ${result.skipped} 行，取消 ${result.cancelled} 个班次`,
+      syncMessage(
+        `导入完成：${result.imported} 天，跳过 ${result.skipped} 行`,
+        result,
+      ),
     )
     reload()
   } catch (error) {
@@ -387,7 +417,7 @@ const typeOptions = [
       <div>
         <h1>
           日历设置
-          <HelpTip text="值班与值日可分别开关，并在“排班规则”中指定日期；节假日值班需在日历上按天开启。" />
+          <HelpTip text="日历已内置法定节假日、农历与周末：节假日自动不排值班，休息日按排班规则中的星期安排，只有调休上班等特殊情况才需要手动调整。" />
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
@@ -490,14 +520,14 @@ const typeOptions = [
         <span class="legend-item"><i class="swatch clean" />值日日</span>
         <span class="legend-item"><i class="swatch today" />今天</span>
         <span class="legend-note">
-          格子内「值 / 日」后为当天人员，过去日期为历史记录；节假日日期数字显示为红色
+          小字为农历 / 节日；数字红色为节假日；格子内「值 / 日」后为当天人员
         </span>
         <span class="legend-stats">
           本月：工作日 {{ monthSummary.work }} 天 · 休息日 {{ monthSummary.rest }} 天 ·
           节假日 {{ monthSummary.holiday }} 天 · 自定义 {{ monthSummary.custom }} 天
         </span>
         <HelpTip
-          text="右上角「自 / 导 / 内」分别代表手工设置、CSV 导入、内置示例；日历中的值班、值日人员来自排班表，过去日期即历史值班记录。"
+          text="日历默认使用内置的法定节假日、农历和周末，无需手动维护；调休上班日可手动改为工作日。右上角「自 / 导」分别代表手工设置、CSV 导入；休息日只表示周末放假，是否值班仍按排班规则的星期判断，只有节假日会取消值班（可在当天单独开启）。"
         />
       </div>
 
@@ -520,6 +550,13 @@ const typeOptions = [
             >
               <div class="cal-head">
                 <span class="cal-num" :class="numClass(data.day)">{{ dayNum(data.day) }}</span>
+                <span
+                  v-if="cellNote(data.day).text"
+                  class="cal-lunar"
+                  :class="{ 'is-festival': cellNote(data.day).festival }"
+                >
+                  {{ cellNote(data.day).text }}
+                </span>
                 <span
                   v-if="sourceMark(info(data.day))"
                   class="cal-source"
@@ -602,6 +639,12 @@ const typeOptions = [
         <el-table-column label="日期" width="130">
           <template #default="{ row }">{{ row.day }} {{ row.weekday }}</template>
         </el-table-column>
+        <el-table-column label="农历 / 节日" width="150">
+          <template #default="{ row }">
+            <span class="faint">{{ row.lunar || '—' }}</span>
+            <span v-if="row.festival" class="festival-text"> · {{ row.festival }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="默认类型" width="100">
           <template #default="{ row }">
             <span class="faint">{{ row.base_type_label }}</span>
@@ -646,15 +689,26 @@ const typeOptions = [
     >
       <el-form label-width="96px" @submit.prevent="submitDay">
         <el-form-item label="日期类型">
-          <el-radio-group v-model="dayDialog.type">
-            <el-radio-button value="work">工作日</el-radio-button>
-            <el-radio-button value="rest">休息日</el-radio-button>
-            <el-radio-button value="holiday">节假日</el-radio-button>
-          </el-radio-group>
+          <div>
+            <el-radio-group v-model="dayDialog.type">
+              <el-radio-button value="work">工作日</el-radio-button>
+              <el-radio-button value="rest">休息日</el-radio-button>
+              <el-radio-button value="holiday">节假日</el-radio-button>
+            </el-radio-group>
+            <div class="type-tip">
+              休息日只表示周末放假，是否值班仍按排班规则中的星期判断；标记为节假日才会取消值班。
+            </div>
+          </div>
+        </el-form-item>
+        <el-form-item label="农历">
+          <span class="muted">
+            {{ dayDialog.lunar || '—' }}
+            <template v-if="dayDialog.festival"> · {{ dayDialog.festival }}</template>
+          </span>
         </el-form-item>
         <el-form-item v-if="dayDialog.type === 'holiday'" label="安排值班">
           <el-switch v-model="dayDialog.holidayDuty" />
-          <HelpTip text="开启后当天生成值班班次。" />
+          <HelpTip text="开启后当天生成值班班次；修改后会立即补齐或取消当天班次。" />
         </el-form-item>
         <el-form-item v-if="dayDialog.overridden" label="默认类型">
           <span class="muted">{{ dayDialog.baseTypeLabel }}</span>
@@ -905,8 +959,48 @@ const typeOptions = [
   color: var(--text-faint);
 }
 
+.cal-lunar {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--text-faint);
+}
+
+.cal-lunar.is-festival {
+  color: #c2410c;
+  font-weight: 600;
+}
+
+.fill-duty .cal-lunar {
+  color: #a16207;
+}
+
+.fill-clean .cal-lunar {
+  color: #0f766e;
+}
+
+.fill-today .cal-lunar {
+  color: #fff;
+  opacity: 0.9;
+}
+
+.type-tip {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+
+.festival-text {
+  color: #c2410c;
+}
+
 .is-out .cal-num,
 .is-out .cal-lines,
+.is-out .cal-lunar,
 .is-out .cal-source {
   opacity: 0.42;
 }

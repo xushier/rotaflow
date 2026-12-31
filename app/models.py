@@ -82,6 +82,8 @@ class RotationMember(Base):
     person_id: Mapped[int] = mapped_column(ForeignKey("people.id"), index=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 手动多排一次记一次欠班，后续轮到该成员时跳过（可累计）
+    skip_credits: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class CalendarDay(Base):

@@ -232,9 +232,12 @@ async function handleGenerate() {
   generating.value = true
   try {
     const result = await generateSchedule(deptId, applied.range[0], applied.range[1])
-    ElMessage.success(
-      `已补齐 ${result.created} 个班次，分配 ${result.assigned} 个，待补 ${result.unfilled} 个`,
-    )
+    const parts = [`已补齐 ${result.created} 个班次`]
+    if (result.restored) parts.push(`恢复 ${result.restored} 个`)
+    parts.push(`分配 ${result.assigned} 个`)
+    if (result.unfilled) parts.push(`待补 ${result.unfilled} 个`)
+    if (result.cancelled) parts.push(`取消 ${result.cancelled} 个`)
+    ElMessage.success(parts.join('，'))
     page.value = 1
     await load()
   } catch (error) {
@@ -351,7 +354,7 @@ function initial(name: string): string {
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
-        <HelpTip text="生成排班 = 按日历规则补齐范围内缺失的班次，并按轮转顺序给空缺班次指派人员：手动取消、删除的班次都会重新生成；已有人且未取消的班次（含手动调整的结果）不会变动；日历里改成休息日的班次不会被补回。" />
+        <HelpTip text="生成排班 = 按日历规则补齐范围内的班次并按轮转顺序指派人员：手动取消、删除的班次会重新生成；已有人且未取消的班次不会变动。日历里调整日期类型后，当天班次会自动补齐或取消，无需再点生成排班。" />
         <el-button type="primary" :loading="generating" @click="handleGenerate">生成排班</el-button>
       </div>
     </div>
@@ -571,6 +574,9 @@ function initial(name: string): string {
       </el-form>
       <div v-if="!adjustLoading && candidates.length === 0" class="dialog-hint">
         暂无符合条件的候选人。
+      </div>
+      <div v-else class="dialog-hint">
+        手动调整会自动保持轮转公平：提前值班的人轮到其班次时跳过，被替换的人接手其后续班次。
       </div>
       <template #footer>
         <el-button @click="adjustVisible = false">取消</el-button>

@@ -25,6 +25,8 @@ from ..services.calendar import (
     weekday_cn,
 )
 from ..services.planning import generate_slots, sync_calendar_days
+from ..services.holidays import day_type_hint, holiday_name
+from ..services.lunar import festival_of, lunar_label
 from ..security import require_editor, require_user
 
 router = APIRouter(
@@ -90,7 +92,7 @@ def _month_bounds(day: date) -> tuple[date, date]:
 
 def _source_label(row: CalendarDay | None, is_global: bool) -> str:
     if row is None:
-        return "按周末推断"
+        return "内置日历"
     if row.note == "CSV导入":
         return "CSV 导入"
     if row.source == "demo":
@@ -99,9 +101,9 @@ def _source_label(row: CalendarDay | None, is_global: bool) -> str:
 
 
 def _source_kind(row: CalendarDay | None) -> str:
-    """system=系统/默认日历，其余表示覆盖默认规则的自定义来源。"""
+    """builtin=内置日历，其余表示覆盖默认规则的自定义来源。"""
     if row is None:
-        return "system"
+        return "builtin"
     if row.note == "CSV导入":
         return "csv"
     if row.source == "demo":
@@ -179,9 +181,7 @@ def calendar_view(
         source_row = row or global_rows.get(day)
         global_row = global_rows.get(day)
         base_type = (
-            global_row.day_type
-            if global_row
-            else ("rest" if day.weekday() >= 5 else "work")
+            global_row.day_type if global_row else day_type_hint(day)
         )
         items.append(
             {
@@ -191,10 +191,13 @@ def calendar_view(
                 "day_type_label": TYPE_LABELS.get(day_type, day_type),
                 "base_type": base_type,
                 "base_type_label": TYPE_LABELS.get(base_type, base_type),
-                "source": _source_label(row, row is None),
+                "source": _source_label(row, row is None and global_row is not None),
                 "source_kind": _source_kind(row),
                 "note": source_row.note if source_row else "",
                 "overridden": row is not None,
+                "lunar": lunar_label(day),
+                "festival": festival_of(day),
+                "holiday_name": holiday_name(day),
                 "is_work": day_type == "work",
                 "is_clean": resolver.is_clean(day),
                 "is_duty": resolver.is_duty(day),
@@ -232,13 +235,12 @@ def update_day(dept_id: int, payload: DayIn, db: Session = Depends(get_db)):
 
     set_day_type(db, dept_id, payload.day, payload.day_type)
     db.flush()
-    cancelled = 0
-    today = now().date()
-    if payload.day >= today:
-        cancelled = sync_calendar_days(db, dept_id, payload.day, payload.day)
+    stats = {"created": 0, "restored": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
+    if payload.day >= now().date():
+        stats = sync_calendar_days(db, dept_id, payload.day, payload.day)
     else:
         db.commit()
-    return {"ok": True, "cancelled": cancelled}
+    return {"ok": True, **stats}
 
 
 @router.put(
@@ -256,14 +258,12 @@ def update_range(dept_id: int, payload: RangeIn, db: Session = Depends(get_db)):
     count = set_day_range(db, dept_id, payload.start, payload.end, payload.day_type)
     db.flush()
     today = now().date()
-    cancelled = 0
+    stats = {"created": 0, "restored": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
     if payload.end >= today:
-        cancelled = sync_calendar_days(
-            db, dept_id, max(payload.start, today), payload.end
-        )
+        stats = sync_calendar_days(db, dept_id, max(payload.start, today), payload.end)
     else:
         db.commit()
-    return {"ok": True, "days": count, "cancelled": cancelled}
+    return {"ok": True, "days": count, **stats}
 
 
 @router.delete(
@@ -282,13 +282,12 @@ def reset_day(dept_id: int, day: str, db: Session = Depends(get_db)):
         )
     )
     db.flush()
-    cancelled = 0
-    today = now().date()
-    if target >= today:
-        cancelled = sync_calendar_days(db, dept_id, target, target)
+    stats = {"created": 0, "restored": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
+    if target >= now().date():
+        stats = sync_calendar_days(db, dept_id, target, target)
     else:
         db.commit()
-    return {"ok": True, "cancelled": cancelled}
+    return {"ok": True, **stats}
 
 
 @router.put(
@@ -301,12 +300,12 @@ def update_holiday_duty(
     _department(db, dept_id)
     enabled = toggle_holiday_duty(db, dept_id, payload.day)
     db.flush()
-    cancelled = 0
+    stats = {"created": 0, "restored": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
     if payload.day >= now().date():
-        cancelled = sync_calendar_days(db, dept_id, payload.day, payload.day)
+        stats = sync_calendar_days(db, dept_id, payload.day, payload.day)
     else:
         db.commit()
-    return {"ok": True, "enabled": enabled, "cancelled": cancelled}
+    return {"ok": True, "enabled": enabled, **stats}
 
 
 @router.get("/departments/{dept_id}/schedule-rule")
@@ -363,6 +362,7 @@ def update_schedule_rule(
     return {
         "ok": True,
         "created": stats["created"],
+        "restored": stats["restored"],
         "assigned": stats["assigned"],
         "unfilled": stats["unfilled"],
         "cancelled": stats["cancelled"],
@@ -394,14 +394,14 @@ async def import_calendar(
     today = now().date()
     span_start = max(min(day for day, _ in rows), today)
     span_end = max(day for day, _ in rows)
-    cancelled = 0
+    stats = {"created": 0, "restored": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
     if span_end >= span_start:
-        cancelled = sync_calendar_days(db, dept_id, span_start, span_end)
+        stats = sync_calendar_days(db, dept_id, span_start, span_end)
     else:
         db.commit()
     return {
         "ok": True,
         "imported": len(rows),
         "skipped": skipped,
-        "cancelled": cancelled,
+        **stats,
     }

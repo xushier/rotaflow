@@ -92,8 +92,10 @@ export interface Candidate {
 export interface GenerateResult {
   ok: boolean
   created: number
+  restored: number
   assigned: number
   unfilled: number
+  cancelled: number
 }
 
 export function fetchSession() {
@@ -438,6 +440,14 @@ export interface CalendarAssignee {
 }
 
 /* ---------- 日历设置 ---------- */
+export interface SyncStats {
+  created: number
+  restored: number
+  assigned: number
+  unfilled: number
+  cancelled: number
+}
+
 export interface CalendarDayInfo {
   day: string
   weekday: string
@@ -449,6 +459,9 @@ export interface CalendarDayInfo {
   source_kind: 'system' | 'csv' | 'builtin' | 'manual'
   note: string
   overridden: boolean
+  lunar: string
+  festival: string
+  holiday_name: string
   is_work: boolean
   is_clean: boolean
   is_duty: boolean
@@ -480,7 +493,7 @@ export function fetchCalendar(deptId: number, start: string, end: string) {
 
 export function setCalendarDay(deptId: number, day: string, dayType: string) {
   return http
-    .put<{ ok: boolean; cancelled: number }>(
+    .put<{ ok: boolean } & SyncStats>(
       `/api/admin/departments/${deptId}/calendar/day`,
       { day, day_type: dayType },
     )
@@ -494,7 +507,7 @@ export function setCalendarRange(
   dayType: string,
 ) {
   return http
-    .put<{ ok: boolean; days: number; cancelled: number }>(
+    .put<{ ok: boolean; days: number } & SyncStats>(
       `/api/admin/departments/${deptId}/calendar/range`,
       { start, end, day_type: dayType },
     )
@@ -503,7 +516,7 @@ export function setCalendarRange(
 
 export function resetCalendarDay(deptId: number, day: string) {
   return http
-    .delete<{ ok: boolean; cancelled: number }>(
+    .delete<{ ok: boolean } & SyncStats>(
       `/api/admin/departments/${deptId}/calendar/day`,
       { params: { day } },
     )
@@ -512,7 +525,7 @@ export function resetCalendarDay(deptId: number, day: string) {
 
 export function toggleHolidayDuty(deptId: number, day: string) {
   return http
-    .put<{ ok: boolean; enabled: boolean; cancelled: number }>(
+    .put<{ ok: boolean; enabled: boolean } & SyncStats>(
       `/api/admin/departments/${deptId}/calendar/holiday-duty`,
       { day },
     )
@@ -523,7 +536,7 @@ export function importCalendar(deptId: number, file: File) {
   const form = new FormData()
   form.append('file', file)
   return http
-    .post<{ ok: boolean; imported: number; skipped: number; cancelled: number }>(
+    .post<{ ok: boolean; imported: number; skipped: number } & SyncStats>(
       `/api/admin/departments/${deptId}/calendar/import`,
       form,
     )
@@ -557,11 +570,7 @@ export function updateScheduleRule(deptId: number, payload: ScheduleRule) {
     .put<
       ScheduleRule & {
         ok: boolean
-        created: number
-        assigned: number
-        unfilled: number
-        cancelled: number
-      }
+      } & SyncStats
     >(`/api/admin/departments/${deptId}/schedule-rule`, payload)
     .then((res) => res.data)
 }

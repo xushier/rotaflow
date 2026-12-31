@@ -522,6 +522,7 @@ def generate(dept_id: int, payload: GenerateIn, db: Session = Depends(get_db)):
     return {
         "ok": True,
         "created": stats["created"],
+        "restored": stats["restored"],
         "assigned": stats["assigned"],
         "unfilled": stats["unfilled"],
         "cancelled": stats["cancelled"],

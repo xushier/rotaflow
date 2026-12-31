@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import CalendarDay, HolidayDutyDay, ScheduleRule
+from .holidays import day_type_hint
 
 WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
@@ -81,7 +82,7 @@ def rule_to_dict(rule: ScheduleRule | None) -> dict:
 
 
 class CalendarResolver:
-    """优先部门覆盖，其次全局日历，最后按周末推断。"""
+    """优先部门覆盖，其次全局日历，最后使用内置日历（法定节假日 + 周末）。"""
 
     def __init__(self, db: Session, department_id: int, start: date, end: date):
         self.department_id = department_id
@@ -130,7 +131,7 @@ class CalendarResolver:
             return self.dept[day]
         if day in self.global_:
             return self.global_[day]
-        return "rest" if day.weekday() >= 5 else "work"
+        return day_type_hint(day)
 
     def is_duty(self, day: date) -> bool:
         if not self.duty_enabled:
