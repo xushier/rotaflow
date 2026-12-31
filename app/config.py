@@ -62,6 +62,9 @@ class Settings:
     # H5 链接 token 的随机字节数，9 字节生成 12 个字符（约 72 位熵）
     h5_token_bytes: int = int(os.getenv("H5_TOKEN_BYTES", "9"))
 
+    # 展示页（/board）访问令牌；留空表示未启用展示页
+    board_token: str = os.getenv("BOARD_TOKEN", "")
+
     # 软件名称 / 副标题的初始值，首次启动写入数据库后可在“系统设置”里修改
     app_name: str = os.getenv("APP_NAME", "值班排班")
     app_subtitle: str = os.getenv("APP_SUBTITLE", "部门轮值 · 排班与通知")

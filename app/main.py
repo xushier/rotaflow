@@ -14,6 +14,7 @@ from .db import init_db
 from .routers import (
     api_admin,
     api_app,
+    api_board,
     api_calendar,
     api_h5,
     api_logs,
@@ -88,6 +89,7 @@ app.include_router(api_app.public)
 app.include_router(api_app.admin)
 app.include_router(api_users.router)
 app.include_router(api_test.router)
+app.include_router(api_board.router)
 app.include_router(h5.router)
 
 # 管理端为新版 Vue 单页应用：所有页面路由都回落到 dist/index.html，
@@ -115,6 +117,20 @@ def legacy_admin():
 @app.get("/admin/{path:path}", include_in_schema=False)
 def legacy_admin_path(path: str):  # noqa: ARG001
     return RedirectResponse("/", status_code=303)
+
+
+# 独立展示页（大屏 / 任意人访问），不属于管理端 SPA，必须在回落之前注册
+_BOARD_PAGE = _dist_dir / "board.html"
+
+
+@app.get("/board", include_in_schema=False)
+def board_page():
+    if _BOARD_PAGE.exists():
+        return FileResponse(_BOARD_PAGE)
+    return HTMLResponse(
+        "<h1>展示页尚未构建</h1><p>请在 frontend 目录执行 npm run build，或使用官方镜像。</p>",
+        status_code=503,
+    )
 
 
 @app.get("/{path:path}", include_in_schema=False)

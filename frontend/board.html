@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f2eee3" id="themeColor" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>值班台</title>
+  </head>
+  <body>
+    <div class="board" id="board">
+      <header class="hd">
+        <div class="brand">
+          <span class="mark"></span>
+          <b id="brandName">值序</b>
+        </div>
+        <div class="hd-right">
+          <div class="clock">
+            <b id="clock">--:--</b>
+            <span id="dateLine">—</span>
+          </div>
+          <div class="seg" id="themeSeg">
+            <button type="button" data-theme-value="paper">纸本</button>
+            <button type="button" data-theme-value="ticker">暗夜</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="bar">
+        <div class="depts" id="depts"></div>
+      </div>
+
+      <main class="main">
+        <section class="stage">
+          <div class="hero">
+            <div class="eyebrow"><em></em><span id="heroEyebrow">下一次值班</span></div>
+            <h1 id="heroName">—</h1>
+            <div class="hero-meta" id="heroMeta"></div>
+          </div>
+
+          <div class="sec-head"><span>值班</span></div>
+          <div class="cards" id="dutyCards"></div>
+
+          <div class="sec-head clean"><span>值日</span></div>
+          <div class="chips" id="cleanChips"></div>
+        </section>
+
+        <aside class="side" id="side">
+          <div class="side-inner">
+            <div class="side-top">
+              <button class="side-close" id="sideClose" type="button" aria-label="关闭详情">×</button>
+            </div>
+            <div class="d-day" id="dDay">--.--</div>
+            <div class="d-tags" id="dTags"></div>
+            <div class="d-person">
+              <div class="avatar" id="dAvatar">—</div>
+              <div class="d-who">
+                <b id="dName">—</b>
+                <span id="dScope">—</span>
+              </div>
+            </div>
+            <dl class="d-fields" id="dFields"></dl>
+            <div class="d-foot">
+              <div class="stamp" id="dStamp">—</div>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <div class="veil" id="veil"></div>
+    </div>
+
+    <div class="notice" id="notice" hidden>
+      <div class="notice-card">
+        <h2 id="noticeTitle">—</h2>
+        <p id="noticeText">—</p>
+        <code id="noticeHint" hidden></code>
+      </div>
+    </div>
+
+    <script type="module" src="/src/board/main.ts"></script>
+  </body>
+</html>
