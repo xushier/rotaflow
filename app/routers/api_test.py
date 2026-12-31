@@ -43,7 +43,7 @@ def _pending_summary() -> dict:
                 Notice.status == "pending",
                 Assignment.status.notin_(("cancelled", "transferred")),
                 ~and_(
-                    Notice.stage == "d1",
+                    Notice.stage.notin_(("d0", "now", "returned")),
                     Assignment.status.in_(("confirmed", "auto_accepted")),
                 ),
             )

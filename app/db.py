@@ -75,3 +75,16 @@ def _upgrade_schema() -> None:
         "holiday_duty",
         "holiday_duty BOOLEAN NOT NULL DEFAULT 1",
     )
+    add_column(
+        "notify_policies",
+        "lead_days",
+        "lead_days INTEGER NOT NULL DEFAULT 1",
+    )
+    if "notify_policies" in tables:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE notify_policies SET lead_days = CAST(substr(stage, 2) AS INTEGER) "
+                    "WHERE stage LIKE 'd%' AND substr(stage, 2) GLOB '[0-9]*'"
+                )
+            )

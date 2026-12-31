@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..config import now, settings, simulated_now
@@ -82,6 +82,25 @@ def _type_cn(duty_type: str) -> str:
     return "值班" if duty_type == "duty" else "值日"
 
 
+def lead_days_of(stage: str) -> int:
+    """把 dN 形式的提醒时机转成提前天数，d0 为当天。"""
+    if stage.startswith("d") and stage[1:].isdigit():
+        return int(stage[1:])
+    return 0
+
+
+def stage_label(stage: str) -> str:
+    if stage == "now":
+        return "立即"
+    if stage == "returned":
+        return "退回"
+    if stage == "d0":
+        return "当天"
+    if stage.startswith("d") and stage[1:].isdigit():
+        return f"提前 {int(stage[1:])} 天"
+    return stage
+
+
 def template_content(db: Session, department_id: int, key: str) -> str:
     """返回部门自定义模板内容，未自定义时回退到内置默认模板。"""
     row = db.scalar(
@@ -109,12 +128,15 @@ def build_message(
     office = _office_name(db, slot)
     place = f"（{office}）" if office else ""
     day_text = f"{slot.day:%Y-%m-%d} {weekday_cn(slot.day)}"
-    if stage == "d0":
-        when = f"今天（{day_text}）"
-    elif stage in ("now", "returned"):
+    delta = (slot.day - now().date()).days
+    if stage in ("now", "returned"):
         when = f"{day_text}"
-    else:
+    elif delta <= 0:
+        when = f"今天（{day_text}）"
+    elif delta == 1:
         when = f"明天（{day_text}）"
+    else:
+        when = f"{delta} 天后（{day_text}）"
     if stage == "now":
         key = "handoff"
     elif stage == "returned":
@@ -198,17 +220,17 @@ def schedule_notices(
             continue
         if policy.channel == "sms" and not sms_ok:
             continue
-        offset = 1 if policy.stage == "d1" else 0
+        lead = policy.lead_days if policy.lead_days is not None else lead_days_of(policy.stage)
         try:
             hour, minute = [int(x) for x in policy.send_time.split(":")]
         except (ValueError, AttributeError):
             hour, minute = 20, 0
-        send_at = datetime.combine(slot.day - timedelta(days=offset), datetime.min.time())
+        send_at = datetime.combine(slot.day - timedelta(days=lead), datetime.min.time())
         send_at = send_at.replace(hour=hour, minute=minute)
         if send_at < now():
-            if policy.stage == "d1" and slot.day <= now().date():
+            if lead >= 1 and slot.day <= now().date():
                 continue
-            if policy.stage == "d0" and slot.day < now().date():
+            if slot.day < now().date():
                 continue
             # 测试模式下时间被冻结，过期通知立即补发；正式运行留 10 秒缓冲
             send_at = now() if simulated_now() is not None else now() + timedelta(seconds=10)
@@ -222,6 +244,95 @@ def schedule_notices(
             f"{assignment.id}:{policy.stage}:{policy.channel}",
         )
     db.flush()
+
+
+def refresh_notices(db: Session, department_id: int | None = None) -> int:
+    """按当前提醒策略重建未来班次的待发通知，已发送的记录保留。"""
+    today = now().date()
+    stmt = (
+        select(Assignment, Slot, Person)
+        .join(Slot, Slot.id == Assignment.slot_id)
+        .join(Person, Person.id == Assignment.person_id)
+        .where(
+            Slot.day >= today,
+            Assignment.status.in_(("pending", "confirmed", "auto_accepted")),
+        )
+    )
+    if department_id is not None:
+        stmt = stmt.where(Slot.department_id == department_id)
+    rows = db.execute(stmt).all()
+    assignment_ids = [assignment.id for assignment, _slot, _person in rows]
+    if assignment_ids:
+        db.execute(
+            delete(Notice).where(
+                Notice.assignment_id.in_(assignment_ids), Notice.status == "pending"
+            )
+        )
+    for assignment, slot, person in rows:
+        schedule_notices(db, assignment, slot, person)
+    db.flush()
+    return len(rows)
+
+
+# 旧版默认策略的发送时间，用于只在用户未改动时升级为新默认值
+LEGACY_POLICY_TIMES = {
+    ("duty", "d1", "wecom"): "20:00",
+    ("duty", "d1", "sms"): "21:00",
+    ("clean", "d1", "wecom"): "19:00",
+    ("clean", "d1", "sms"): "19:00",
+    ("duty", "d0", "wecom"): "08:00",
+    ("duty", "d0", "sms"): "08:00",
+    ("clean", "d0", "wecom"): "07:00",
+    ("clean", "d0", "sms"): "07:00",
+}
+
+
+def upgrade_notify_policies(db: Session) -> None:
+    """升级旧版策略：默认提前 2 天、提前 1 天 15:00 各提醒一次，当天不再提醒。"""
+    policies = list(db.scalars(select(NotifyPolicy)).all())
+    changed = False
+    for policy in policies:
+        if policy.lead_days is None:
+            policy.lead_days = lead_days_of(policy.stage)
+        stage = f"d{policy.lead_days}"
+        if policy.stage != stage:
+            policy.stage = stage
+            changed = True
+        legacy = LEGACY_POLICY_TIMES.get((policy.duty_type, stage, policy.channel))
+        if legacy and policy.send_time == legacy:
+            policy.send_time = "15:00"
+            if policy.lead_days == 0:
+                policy.enabled = False
+            changed = True
+
+    existing = {
+        (policy.department_id, policy.duty_type, policy.stage, policy.channel)
+        for policy in policies
+    }
+    for policy in policies:
+        if policy.lead_days != 1:
+            continue
+        key = (policy.department_id, policy.duty_type, "d2", policy.channel)
+        if key in existing:
+            continue
+        db.add(
+            NotifyPolicy(
+                department_id=policy.department_id,
+                duty_type=policy.duty_type,
+                stage="d2",
+                channel=policy.channel,
+                enabled=policy.enabled,
+                send_time="15:00",
+                lead_days=2,
+            )
+        )
+        existing.add(key)
+        changed = True
+
+    if changed:
+        db.flush()
+        refresh_notices(db)
+    db.commit()
 
 
 def _send_wecom(webhook: str, content: str, person: Person) -> tuple[bool, str]:
@@ -538,7 +649,7 @@ def process_notices(db: Session, limit: int = 50) -> int:
                 notice.status = "skipped"
                 notice.error = f"班次状态为 {assignment.status}"
                 continue
-            if notice.stage == "d1" and assignment.status in (
+            if lead_days_of(notice.stage) >= 1 and assignment.status in (
                 "confirmed",
                 "auto_accepted",
             ):
@@ -553,7 +664,7 @@ def process_notices(db: Session, limit: int = 50) -> int:
             content = build_message(db, assignment, slot, person, notice.stage)
             ok, error = _send_wecom(webhook, content, person)
         else:
-            content = build_message(db, assignment, slot, person, "d1")
+            content = build_message(db, assignment, slot, person, notice.stage)
             params = {
                 "name": person.name,
                 "date": f"{slot.day:%m月%d日}",

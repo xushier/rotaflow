@@ -217,6 +217,7 @@ class NotifyPolicy(Base):
     channel: Mapped[str] = mapped_column(String(10))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     send_time: Mapped[str] = mapped_column(String(5), default="20:00")
+    lead_days: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class NotifyTemplate(Base):

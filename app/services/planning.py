@@ -27,14 +27,14 @@ from .calendar import CalendarResolver
 from .notify import schedule_notices
 
 DEFAULT_POLICIES = [
-    (DUTY, "d1", "wecom", True, "20:00"),
-    (DUTY, "d1", "sms", False, "21:00"),
-    (DUTY, "d0", "wecom", True, "08:00"),
-    (DUTY, "d0", "sms", False, "08:00"),
-    (CLEAN, "d1", "wecom", True, "19:00"),
-    (CLEAN, "d1", "sms", False, "19:00"),
-    (CLEAN, "d0", "wecom", True, "07:00"),
-    (CLEAN, "d0", "sms", False, "07:00"),
+    (DUTY, 2, "wecom", True, "15:00"),
+    (DUTY, 2, "sms", False, "15:00"),
+    (DUTY, 1, "wecom", True, "15:00"),
+    (DUTY, 1, "sms", False, "15:00"),
+    (CLEAN, 2, "wecom", True, "15:00"),
+    (CLEAN, 2, "sms", False, "15:00"),
+    (CLEAN, 1, "wecom", True, "15:00"),
+    (CLEAN, 1, "sms", False, "15:00"),
 ]
 
 
@@ -47,7 +47,8 @@ def ensure_policies(db: Session, department_id: int) -> None:
             select(NotifyPolicy).where(NotifyPolicy.department_id == department_id)
         ).all()
     }
-    for duty_type, stage, channel, enabled, send_time in DEFAULT_POLICIES:
+    for duty_type, lead_days, channel, enabled, send_time in DEFAULT_POLICIES:
+        stage = f"d{lead_days}"
         if (duty_type, stage, channel) in existing:
             continue
         db.add(
@@ -58,6 +59,7 @@ def ensure_policies(db: Session, department_id: int) -> None:
                 channel=channel,
                 enabled=enabled,
                 send_time=send_time,
+                lead_days=lead_days,
             )
         )
     db.flush()

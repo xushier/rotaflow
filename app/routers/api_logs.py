@@ -10,6 +10,7 @@ from ..config import now
 from ..db import get_db
 from ..models import Assignment, AssignmentEvent, Department, Notice, Office, Person, Slot
 from ..services.calendar import weekday_cn
+from ..services.notify import stage_label
 from ..security import require_user
 
 router = APIRouter(
@@ -52,7 +53,6 @@ EVENT_LABELS = {
 }
 
 CHANNEL_LABELS = {"wecom": "企业微信", "sms": "短信"}
-STAGE_LABELS = {"d1": "前一天", "d0": "当天", "now": "立即"}
 NOTICE_STATUS_LABELS = {
     "pending": "待发送",
     "sent": "已发送",
@@ -249,7 +249,7 @@ def list_notices(
             "channel": notice.channel,
             "channel_label": CHANNEL_LABELS.get(notice.channel, notice.channel),
             "stage": notice.stage,
-            "stage_label": STAGE_LABELS.get(notice.stage, notice.stage),
+            "stage_label": stage_label(notice.stage),
             "status": notice.status,
             "status_label": NOTICE_STATUS_LABELS.get(notice.status, notice.status),
             "person_name": person.name if person else "",

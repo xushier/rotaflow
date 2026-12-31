@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from .config import settings
-from .db import init_db
+from .db import SessionLocal, init_db
 from .routers import (
     api_admin,
     api_app,
@@ -25,6 +25,7 @@ from .routers import (
     h5,
 )
 from .security import AuthRedirect, ensure_default_admin
+from .services.notify import upgrade_notify_policies
 from .worker import start_scheduler
 
 logging.basicConfig(
@@ -37,6 +38,8 @@ async def lifespan(app: FastAPI):
     init_db()
     ensure_default_admin()
     api_app.ensure_app_setting()
+    with SessionLocal() as db:
+        upgrade_notify_policies(db)
     scheduler = start_scheduler()
     yield
     scheduler.shutdown(wait=False)

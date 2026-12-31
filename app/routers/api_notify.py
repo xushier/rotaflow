@@ -23,8 +23,10 @@ from ..models import (
 from ..services.notify import DEFAULT_NOTIFY_TEMPLATES
 from ..services.notify import TEMPLATE_LABELS
 from ..services.notify import TEMPLATE_VARIABLES
+from ..services.notify import refresh_notices
 from ..services.notify import sms_available
 from ..services.notify import sms_config
+from ..services.notify import stage_label
 from ..services.notify import test_sms as send_test_sms
 from ..services.notify import test_webhook as send_test_webhook
 from ..security import require_admin_user, require_editor, require_user
@@ -37,7 +39,6 @@ router = APIRouter(
 
 DUTY_LABELS = {"duty": "值班", "clean": "值日"}
 SMS_PROVIDER_LABELS = {"mock": "模拟发送", "aliyun": "阿里云", "tencent": "腾讯云"}
-STAGE_LABELS = {"d1": "前一天", "d0": "当天", "now": "立即", "returned": "退回"}
 CHANNEL_LABELS = {"wecom": "企业微信", "sms": "短信"}
 NOTICE_STATUS_LABELS = {
     "pending": "待发送",
@@ -50,7 +51,6 @@ TEMPLATE_KEYS = ("reminder", "handoff", "returned")
 TEMPLATE_MAX_LENGTH = 500
 TEMPLATE_VAR_PATTERN = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
-STAGE_ORDER = {"d1": 0, "d0": 1, "now": 2, "returned": 3}
 CHANNEL_ORDER = {"wecom": 0, "sms": 1}
 
 
@@ -58,6 +58,7 @@ class PolicyIn(BaseModel):
     id: int
     enabled: bool
     send_time: str
+    lead_days: int = 1
 
 
 class NotifySettingsIn(BaseModel):
@@ -155,7 +156,7 @@ def notify_settings(dept_id: int, db: Session = Depends(get_db)):
         policies,
         key=lambda p: (
             0 if p.duty_type == "duty" else 1,
-            STAGE_ORDER.get(p.stage, 9),
+            -(p.lead_days if p.lead_days is not None else 1),
             CHANNEL_ORDER.get(p.channel, 9),
         ),
     )
@@ -193,7 +194,7 @@ def notify_settings(dept_id: int, db: Session = Depends(get_db)):
             "channel": notice.channel,
             "channel_label": CHANNEL_LABELS.get(notice.channel, notice.channel),
             "stage": notice.stage,
-            "stage_label": STAGE_LABELS.get(notice.stage, notice.stage),
+            "stage_label": stage_label(notice.stage),
             "status": notice.status,
             "status_label": NOTICE_STATUS_LABELS.get(notice.status, notice.status),
             "person_name": person.name,
@@ -218,7 +219,8 @@ def notify_settings(dept_id: int, db: Session = Depends(get_db)):
                 "duty_type": policy.duty_type,
                 "duty_type_label": DUTY_LABELS.get(policy.duty_type, policy.duty_type),
                 "stage": policy.stage,
-                "stage_label": STAGE_LABELS.get(policy.stage, policy.stage),
+                "stage_label": stage_label(policy.stage),
+                "lead_days": policy.lead_days if policy.lead_days is not None else 1,
                 "channel": policy.channel,
                 "channel_label": CHANNEL_LABELS.get(policy.channel, policy.channel),
                 "enabled": policy.enabled
@@ -251,10 +253,29 @@ def save_notify_settings(
             select(NotifyPolicy).where(NotifyPolicy.department_id == dept_id)
         ).all()
     }
+    targets: list[tuple[NotifyPolicy, int, PolicyIn]] = []
+    seen: set[tuple[str, int, str]] = set()
     for item in payload.policies:
         policy = policies.get(item.id)
         if policy is None:
             continue
+        lead = max(0, min(item.lead_days, 30))
+        key = (policy.duty_type, lead, policy.channel)
+        if key in seen:
+            raise HTTPException(
+                status_code=400,
+                detail="同类型、同渠道不能设置两个相同的提前天数",
+            )
+        seen.add(key)
+        targets.append((policy, lead, item))
+
+    # 先把 stage 换成临时值，避免两条策略互换提前天数时触发唯一约束
+    for policy, _lead, _item in targets:
+        policy.stage = f"x{policy.id}"
+    db.flush()
+    for policy, lead, item in targets:
+        policy.lead_days = lead
+        policy.stage = f"d{lead}"
         policy.enabled = item.enabled and (
             policy.channel != "sms" or sms_available(db)
         )
@@ -279,8 +300,10 @@ def save_notify_settings(
         else:
             row.content = content
 
+    db.flush()
+    refreshed = refresh_notices(db, dept_id)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "refreshed": refreshed}
 
 
 @router.post(

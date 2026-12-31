@@ -627,6 +627,7 @@ export interface NotifyPolicy {
   channel_label: string
   enabled: boolean
   send_time: string
+  lead_days: number
 }
 
 export interface NotifyRecent {
@@ -674,7 +675,7 @@ export interface NotifyResponse {
 
 export interface NotifySettingsPayload {
   wecom_webhook: string
-  policies: { id: number; enabled: boolean; send_time: string }[]
+  policies: { id: number; enabled: boolean; send_time: string; lead_days: number }[]
   templates: Record<string, string>
 }
 
@@ -686,7 +687,10 @@ export function fetchNotifySettings(deptId: number) {
 
 export function saveNotifySettings(deptId: number, payload: NotifySettingsPayload) {
   return http
-    .put<{ ok: boolean }>(`/api/admin/departments/${deptId}/notify`, payload)
+    .put<{ ok: boolean; refreshed: number }>(
+      `/api/admin/departments/${deptId}/notify`,
+      payload,
+    )
     .then((res) => res.data)
 }
 

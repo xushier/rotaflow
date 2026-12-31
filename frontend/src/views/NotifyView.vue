@@ -21,7 +21,9 @@ const saving = ref(false)
 const auth = useAuthStore()
 const data = ref<NotifyResponse | null>(null)
 const webhook = ref('')
-const policies = ref<{ id: number; enabled: boolean; send_time: string }[]>([])
+const policies = ref<
+  { id: number; enabled: boolean; send_time: string; lead_days: number }[]
+>([])
 const templates = ref<Record<string, string>>({})
 const phone = ref('')
 const testingWebhook = ref(false)
@@ -142,6 +144,7 @@ async function load(deptId: number) {
       id: policy.id,
       enabled: policy.enabled,
       send_time: policy.send_time,
+      lead_days: policy.lead_days,
     }))
     templates.value = Object.fromEntries(
       result.templates.map((item) => [item.key, item.content]),
@@ -162,12 +165,16 @@ async function handleSave() {
   if (!deptId) return
   saving.value = true
   try {
-    await saveNotifySettings(deptId, {
+    const result = await saveNotifySettings(deptId, {
       wecom_webhook: webhook.value.trim(),
       policies: policies.value,
       templates: templates.value,
     })
-    ElMessage.success('通知设置已保存')
+    ElMessage.success(
+      result.refreshed
+        ? `通知设置已保存，已按新策略重排 ${result.refreshed} 个未来班次的待发通知`
+        : '通知设置已保存',
+    )
     await load(deptId)
   } catch (error) {
     ElMessage.error(errorMessage(error, '保存失败'))
@@ -509,7 +516,7 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
         <div>
           <div class="panel-title">
             提醒策略
-            <HelpTip text="前一天与当天各可配置一次；短信需企业资质，未开通时短信策略强制关闭。" />
+            <HelpTip text="默认提前 2 天与提前 1 天 15:00 各提醒一次，当天不再提醒；提前天数（0 表示当天）与发送时间都可修改，保存后立即按新策略重排未来班次的待发通知，可用于临时补发。短信需企业资质，未开通时短信策略强制关闭。" />
           </div>
         </div>
       </div>      <el-table v-loading="loading" :data="data?.policies ?? []" style="width: 100%">
@@ -525,7 +532,21 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="提醒时机" width="110" prop="stage_label" />
+        <el-table-column label="提前天数" width="150">
+          <template #default="{ row }">
+            <el-input-number
+              v-model="policies.find((item) => item.id === row.id)!.lead_days"
+              :min="0"
+              :max="30"
+              :step="1"
+              step-strictly
+              size="small"
+              controls-position="right"
+              :disabled="!auth.canEdit"
+              :style="{ width: '100%' }"
+            />
+          </template>
+        </el-table-column>
         <el-table-column label="渠道" width="120">
           <template #default="{ row }">
             <el-tag
@@ -566,9 +587,11 @@ function statusTagType(status: string): 'success' | 'warning' | 'info' | 'danger
               {{
                 row.channel === 'sms' && !smsAvailable
                   ? '短信未开通（需企业资质），暂不可启用'
-                  : row.stage === 'd1'
-                    ? '提前一天提醒，便于预知排班'
-                    : '当天提醒，作为最后确认'
+                  : (policies.find((item) => item.id === row.id)?.lead_days ?? row.lead_days) === 0
+                    ? '当天提醒，作为最后确认'
+                    : (policies.find((item) => item.id === row.id)?.lead_days ?? row.lead_days) === 1
+                      ? '提前一天提醒，便于预知排班'
+                      : `提前 ${policies.find((item) => item.id === row.id)?.lead_days ?? row.lead_days} 天提醒`
               }}
             </span>
           </template>
