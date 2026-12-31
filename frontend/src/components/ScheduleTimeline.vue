@@ -10,8 +10,8 @@ const canvas = ref<HTMLCanvasElement | null>(null)
 const hovered = ref<ScheduleItem | null>(null)
 
 const DAY_WIDTH = 42
-const AXIS_H = 48
-const LABEL_W = 58
+const AXIS_H = 68
+const LABEL_W = 74
 const PAD_X = 16
 const FOOT_H = 18
 
@@ -216,16 +216,16 @@ function draw(ts: number) {
       c.fillStyle = palette.muted
       c.font = '600 11px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
       c.textAlign = 'left'
-      c.fillText(`${Number(month)} 月`, Math.max(LABEL_W + 4, x - 12), 14)
+      c.fillText(`${Number(month)} 月`, Math.max(LABEL_W + 4, x - 12), 13)
     }
     const weekday = '日一二三四五六'[new Date(`${day}T00:00:00`).getDay()]
     c.textAlign = 'center'
     c.fillStyle = day === todayIso ? palette.today : palette.text
     c.font = '600 13px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
-    c.fillText(String(Number(dateNum)), x, 31)
+    c.fillText(String(Number(dateNum)), x, 30)
     c.fillStyle = palette.faint
     c.font = '10px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
-    c.fillText(weekday, x, 42)
+    c.fillText(weekday, x, 44)
   }
 
   // 过去区域底色 + 今日标线
@@ -254,7 +254,7 @@ function draw(ts: number) {
       c.fillStyle = palette.today
       c.font = '600 10px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
       c.textAlign = 'center'
-      c.fillText('今天', x, rowsTop - 14)
+      c.fillText('今天', x, rowsTop - 10)
     }
   }
 
@@ -297,11 +297,21 @@ function draw(ts: number) {
     c.stroke()
     c.globalAlpha = 1
 
-    // 固定泳道名称
-    c.fillStyle = palette.muted
-    c.font = '600 11px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+    // 固定泳道名称：值班一行，值日两行（值日 + 办公室）
     c.textAlign = 'left'
-    c.fillText(lane.label.length > 4 ? `${lane.label.slice(0, 4)}…` : lane.label, 10, rowY)
+    if (lane.duty === 'duty') {
+      c.fillStyle = palette.muted
+      c.font = '600 11px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+      c.fillText('值班', 10, rowY)
+    } else {
+      c.fillStyle = palette.muted
+      c.font = '600 11px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+      c.fillText('值日', 10, rowY - 8)
+      c.fillStyle = palette.faint
+      c.font = '10px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+      const officeLabel = lane.label.length > 5 ? `${lane.label.slice(0, 5)}…` : lane.label
+      c.fillText(officeLabel, 10, rowY + 7)
+    }
 
     // 流动的轨道线
     c.save()
@@ -410,7 +420,7 @@ function draw(ts: number) {
         Math.max(
           ...lines.map((line) => c.measureText(line).width),
         ) + 20
-      const boxH = 58
+      const boxH = 84
       let boxX = hit.x - boxW / 2
       boxX = Math.max(LABEL_W + 4, Math.min(width - boxW - 4, boxX))
       let boxY = hit.y - boxH - 12
@@ -430,12 +440,12 @@ function draw(ts: number) {
             ? '600 11px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
             : '11px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
         c.globalAlpha = index === 0 ? 1 : 0.82
-        c.fillText(line, boxX + 10, boxY + 17 + index * 16)
+        c.fillText(line, boxX + 10, boxY + 18 + index * 18)
       })
       c.globalAlpha = 1
       c.fillStyle = alpha(palette.tipText, 0.55)
       c.font = '9.5px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
-      c.fillText('点击可调整人员', boxX + 10, boxY + boxH - 9)
+      c.fillText('点击可调整人员', boxX + 10, boxY + boxH - 12)
     }
   }
 }

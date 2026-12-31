@@ -35,16 +35,19 @@ logger = logging.getLogger("duty.notify")
 DEFAULT_NOTIFY_TEMPLATES = {
     "reminder": (
         "【{type}提醒】{name}，您{when}{place}需要{type}。\n"
+        "联系方式：{phone}\n"
         "请点击查看并确认：{link}\n"
         "未处理视为接受。"
     ),
     "handoff": (
         "【{type}转办】{name}，有人把 {when}{place}{type}转给你，"
-        "请在 {minutes} 分钟内处理：{link}"
+        "请在 {minutes} 分钟内处理：{link}\n"
+        "联系方式：{phone}"
     ),
     "returned": (
         "【{type}退回】{name}，{when}{place}{type}已退回给你，"
-        "请及时查看并确认：{link}\n未处理视为接受。"
+        "请及时查看并确认：{link}\n"
+        "联系方式：{phone}\n未处理视为接受。"
     ),
 }
 TEMPLATE_LABELS = {"reminder": "提醒模板", "handoff": "转办模板", "returned": "退回模板"}
@@ -56,6 +59,7 @@ TEMPLATE_VARIABLES = (
     "weekday",
     "office",
     "place",
+    "phone",
     "link",
     "minutes",
 )
@@ -124,6 +128,7 @@ def build_message(
         "weekday": weekday_cn(slot.day),
         "office": office,
         "place": place,
+        "phone": person.phone or "未登记",
         "link": _link(assignment.token),
         "minutes": str(settings.handoff_confirm_minutes),
     }

@@ -108,25 +108,6 @@ function applyRule(data: ScheduleRule) {
   rule.clean_weekdays = [...data.clean_weekdays]
 }
 
-const dutyLegend = computed(() => {
-  const labels = rule.duty_weekdays.length
-    ? rule.duty_weekdays.map((day) => weekdayOptions[day]).join('、')
-    : '未选择'
-  return rule.duty_rest_only ? `${labels} · 休息日值班` : `${labels} · 值班`
-})
-
-const cleanLegend = computed(() => {
-  if (!rule.clean_enabled) return '已关闭'
-  if (rule.clean_mode === 'every_workday') return '每个工作日'
-  if (rule.clean_mode === 'weekday') {
-    const labels = rule.clean_weekdays.length
-      ? rule.clean_weekdays.map((day) => weekdayOptions[day]).join('、')
-      : '未选择'
-    return `${labels}（工作日）`
-  }
-  return '每周首个工作日 / 假期后首日'
-})
-
 async function saveRule() {
   const deptId = deptStore.currentId
   if (!deptId) return
@@ -180,13 +161,17 @@ function numClass(day: string): Record<string, boolean> {
   return {
     'is-holiday': current.day_type === 'holiday',
     'is-rest': current.day_type === 'rest',
-    'is-duty': isDutyDay(day),
   }
 }
 
-function isDutyDay(day: string): boolean {
+/** 整格底色：只用今天、值班、值日三种填充色，其余留白 */
+function fillClass(day: string): string {
   const current = info(day)
-  return !!current && (current.is_duty || current.holiday_duty)
+  if (!current) return ''
+  if (day === todayIso) return 'fill-today'
+  if (current.is_duty || current.holiday_duty) return 'fill-duty'
+  if (current.is_clean) return 'fill-clean'
+  return ''
 }
 
 function tagType(dayType: string): 'success' | 'warning' | 'danger' {
@@ -500,14 +485,13 @@ const typeOptions = [
 
     <div class="panel card">
       <div class="legend">
-        <span class="legend-item"><i class="pip neutral" />工作日</span>
-        <span v-if="rule.duty_enabled" class="legend-item">
-          <i class="pip duty" />值班 · {{ dutyLegend }}
+        <span class="legend-item"><i class="swatch plain" />普通日期</span>
+        <span class="legend-item"><i class="swatch duty" />值班日</span>
+        <span class="legend-item"><i class="swatch clean" />值日日</span>
+        <span class="legend-item"><i class="swatch today" />今天</span>
+        <span class="legend-note">
+          格子内「值 / 日」后为当天人员，过去日期为历史记录；节假日日期数字显示为红色
         </span>
-        <span v-else class="legend-item"><i class="pip neutral" />值班已关闭</span>
-        <span class="legend-item"><i class="pip danger" />节假日</span>
-        <span class="legend-item"><i class="pip clean" />值日 · {{ cleanLegend }}</span>
-        <span class="legend-note">格子内「值 / 日」后为当天人员，过去日期为历史记录</span>
         <span class="legend-stats">
           本月：工作日 {{ monthSummary.work }} 天 · 休息日 {{ monthSummary.rest }} 天 ·
           节假日 {{ monthSummary.holiday }} 天 · 自定义 {{ monthSummary.custom }} 天
@@ -522,12 +506,15 @@ const typeOptions = [
           <template #date-cell="{ data }">
             <div
               class="cal-cell"
-              :class="{
-                'is-out': !inCurrentMonth(data.day),
-                'is-readonly': !auth.canEdit,
-                'is-past': info(data.day)?.is_past,
-                'is-today': data.day === todayIso,
-              }"
+              :class="[
+                fillClass(data.day),
+                {
+                  'is-out': !inCurrentMonth(data.day),
+                  'is-readonly': !auth.canEdit,
+                  'is-past': info(data.day)?.is_past,
+                  'is-today': data.day === todayIso,
+                },
+              ]"
               :title="cellTip(data.day)"
               @click.stop="auth.canEdit && openDay(data.day)"
             >
@@ -713,28 +700,30 @@ const typeOptions = [
   color: var(--text-muted);
 }
 
-.legend .pip {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+.legend .swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
   display: inline-block;
 }
 
-.legend .pip.neutral {
-  background: var(--text-faint);
-  opacity: 0.6;
+.legend .swatch.plain {
+  background: var(--card);
+  border: 1px solid var(--line);
 }
 
-.legend .pip.duty {
-  background: #f59e0b;
+.legend .swatch.duty {
+  background: #fdf1de;
+  border: 1px solid #f0d5ac;
 }
 
-.legend .pip.clean {
-  background: #10b981;
+.legend .swatch.clean {
+  background: #e8f8ef;
+  border: 1px solid #b3e2c9;
 }
 
-.legend .pip.danger {
-  background: #dc2626;
+.legend .swatch.today {
+  background: var(--brand);
 }
 
 .legend-stats {
@@ -836,27 +825,23 @@ const typeOptions = [
   border: 1px solid var(--line);
   background: var(--card);
   vertical-align: top;
+  padding: 0;
 }
 
-/* 非本月日期压暗，明确当前月份范围 */
-.calendar-wrap :deep(.el-calendar-table td.prev-month),
-.calendar-wrap :deep(.el-calendar-table td.next-month) {
-  background: var(--soft-bg);
-}
-
-.calendar-wrap :deep(.el-calendar-table td.prev-month .el-calendar-day),
-.calendar-wrap :deep(.el-calendar-table td.next-month .el-calendar-day) {
-  opacity: 0.55;
+/* 非本月日期只降低内容不透明度，不再叠加灰色底块 */
+.calendar-wrap :deep(.el-calendar-table td.prev-month .cal-cell),
+.calendar-wrap :deep(.el-calendar-table td.next-month .cal-cell) {
+  opacity: 0.4;
 }
 
 .calendar-wrap :deep(.el-calendar-table td.is-selected) {
-  background: var(--brand-soft);
-  box-shadow: inset 0 0 0 2px var(--brand);
+  background: var(--card);
+  box-shadow: none;
 }
 
 .calendar-wrap :deep(.el-calendar-day) {
   height: 84px;
-  padding: 6px 8px;
+  padding: 0;
 }
 
 .cal-cell {
@@ -866,19 +851,37 @@ const typeOptions = [
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 2px 1px;
+  padding: 7px 9px;
   cursor: pointer;
-  border-radius: 4px;
   outline: none;
-  transition: background 0.16s ease;
+  background: transparent;
+  transition: background 0.16s ease, filter 0.16s ease;
 }
 
 .cal-cell.is-readonly {
   cursor: default;
 }
 
+/* 四种填充：留白 / 今天 / 值班 / 值日，hover 统一浅主题色 */
+.cal-cell.fill-duty {
+  background: #fdf1de;
+}
+
+.cal-cell.fill-clean {
+  background: #e8f8ef;
+}
+
+.cal-cell.fill-today {
+  background: var(--brand);
+}
+
 .cal-cell:hover {
-  background: var(--hover-bg);
+  background: var(--brand-soft);
+}
+
+.cal-cell.fill-today:hover {
+  background: var(--brand);
+  filter: brightness(1.08);
 }
 
 .cal-head {
@@ -900,17 +903,6 @@ const typeOptions = [
 
 .cal-num.is-rest {
   color: var(--text-faint);
-}
-
-.cal-num.is-duty {
-  color: #b45309;
-}
-
-.cal-cell.is-today .cal-num {
-  color: var(--brand);
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 3px;
 }
 
 .is-out .cal-num,
@@ -945,11 +937,11 @@ const typeOptions = [
 }
 
 .cal-line.duty .pip {
-  background: #f59e0b;
+  background: #d97706;
 }
 
 .cal-line.clean .pip {
-  background: #10b981;
+  background: #0d9488;
 }
 
 .cal-line.is-pending {
@@ -974,6 +966,56 @@ const typeOptions = [
 
 .cal-cell.is-past .cal-line-name {
   color: var(--text-faint);
+}
+
+/* 填充色内的文字对比 */
+.fill-duty .cal-num,
+.fill-duty .cal-line,
+.fill-duty .cal-line-name {
+  color: #8a4b08;
+}
+
+.fill-duty .cal-line-label,
+.fill-duty .cal-line.is-pending,
+.fill-duty .cal-source {
+  color: #a16207;
+}
+
+.fill-clean .cal-num,
+.fill-clean .cal-line,
+.fill-clean .cal-line-name {
+  color: #065f46;
+}
+
+.fill-clean .cal-line-label,
+.fill-clean .cal-line.is-pending,
+.fill-clean .cal-source {
+  color: #0f766e;
+}
+
+.fill-today .cal-num,
+.fill-today .cal-num.is-holiday,
+.fill-today .cal-num.is-rest,
+.fill-today .cal-line,
+.fill-today .cal-line-name,
+.fill-today .cal-line-label,
+.fill-today .cal-line.is-pending,
+.fill-today .cal-source,
+.fill-today.is-past .cal-line-name {
+  color: #fff;
+}
+
+.fill-today .cal-source {
+  opacity: 0.85;
+}
+
+.fill-today .cal-line .pip {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.fill-today .cal-line.is-pending .pip {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.8);
 }
 
 .cal-source {

@@ -55,7 +55,7 @@ const applied = reactive({
 })
 
 const activeTab = ref<TabName>('all')
-const viewMode = ref<ViewMode>('list')
+const viewMode = ref<ViewMode>('timeline')
 const page = ref(1)
 const loading = ref(false)
 const generating = ref(false)
