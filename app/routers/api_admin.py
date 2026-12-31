@@ -36,11 +36,13 @@ from ..security import (
 )
 from ..services.calendar import CalendarResolver, TYPE_LABELS, weekday_cn
 from ..services.planning import (
+    delete_slots,
     eligible_people,
     ensure_policies,
     ensure_rotations,
     generate_slots,
     reassign_slot,
+    replan_future,
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin-api"])
@@ -68,6 +70,7 @@ SLOT_STATUS_LABEL = {
     "unfilled": "待补",
     "cancelled": "已取消",
     "cancelled_calendar": "日历变更取消",
+    "deleted": "已删除",
 }
 
 
@@ -241,7 +244,7 @@ def schedule(
     office_id: int | None = None,
     status: str = "",
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=5, le=100),
+    page_size: int = Query(20, ge=5, le=500),
     db: Session = Depends(get_db),
 ):
     dept = db.get(Department, dept_id)
@@ -268,6 +271,8 @@ def schedule(
         conditions.append(Slot.office_id == office_id)
     if status:
         conditions.append(Slot.status == status)
+    else:
+        conditions.append(Slot.status != "deleted")
 
     total = db.scalar(select(func.count()).select_from(Slot).where(*conditions)) or 0
     slots = db.scalars(
@@ -345,7 +350,11 @@ def schedule(
     upcoming = db.scalar(
         select(func.count())
         .select_from(Slot)
-        .where(Slot.department_id == dept_id, Slot.day >= today)
+        .where(
+            Slot.department_id == dept_id,
+            Slot.day >= today,
+            Slot.status != "deleted",
+        )
     ) or 0
     pending = db.scalar(
         select(func.count())
@@ -354,6 +363,7 @@ def schedule(
         .where(
             Slot.department_id == dept_id,
             Slot.day >= today,
+            Slot.status != "deleted",
             Assignment.status == "pending",
         )
     ) or 0
@@ -572,3 +582,38 @@ def cancel(slot_id: int, db: Session = Depends(get_db)):
     slot.status = "cancelled"
     db.commit()
     return {"ok": True}
+
+
+class SlotIdsIn(BaseModel):
+    slot_ids: list[int] = []
+
+
+@router.post(
+    "/departments/{dept_id}/slots/delete", dependencies=[Depends(require_editor)]
+)
+def remove_slots(dept_id: int, payload: SlotIdsIn, db: Session = Depends(get_db)):
+    dept = db.get(Department, dept_id)
+    if dept is None:
+        raise HTTPException(status_code=404, detail="部门不存在")
+    if not payload.slot_ids:
+        raise HTTPException(status_code=400, detail="请选择要删除的班次")
+    removed = delete_slots(db, dept_id, payload.slot_ids)
+    db.commit()
+    return {"ok": True, "removed": removed}
+
+
+@router.post(
+    "/departments/{dept_id}/replan", dependencies=[Depends(require_editor)]
+)
+def replan(dept_id: int, payload: GenerateIn, db: Session = Depends(get_db)):
+    """按人员当前顺序重排未来班次（仅撤销未确认的轮值分配）。"""
+    dept = db.get(Department, dept_id)
+    if dept is None:
+        raise HTTPException(status_code=404, detail="部门不存在")
+    today = now().date()
+    start = payload.start or today
+    end = payload.end or (start + timedelta(days=settings.plan_horizon_days))
+    if end < start:
+        raise HTTPException(status_code=400, detail="结束日期不能早于开始日期")
+    stats = replan_future(db, dept_id, start, end)
+    return {"ok": True, **stats}

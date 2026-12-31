@@ -19,6 +19,7 @@ import {
   fetchPeople,
   importPeople,
   reorderPeople,
+  replanSchedule,
   updatePerson,
   type PeopleOffice,
   type PeopleResponse,
@@ -156,14 +157,44 @@ async function applyDragOrder(oldIndex: number, newIndex: number) {
   ids.splice(newIndex, 0, moved)
   reordering.value = true
   try {
-    await reorderPeople(deptId, ids)
+    const result = await reorderPeople(deptId, ids)
     ElMessage.success('轮转顺序已更新')
     reload()
+    await promptReplan(deptId, result.future_pending)
   } catch (error) {
     ElMessage.error(errorMessage(error, '调整顺序失败'))
     reload()
   } finally {
     reordering.value = false
+  }
+}
+
+async function promptReplan(deptId: number, futurePending: number) {
+  if (!futurePending) return
+  try {
+    await ElMessageBox.confirm(
+      `未来还有 ${futurePending} 个待确认班次仍按旧顺序安排。是否立即按新的轮转顺序重排？已确认的班次不受影响。`,
+      '按新顺序重排未来班次',
+      {
+        confirmButtonText: '立即重排',
+        cancelButtonText: '保持不变',
+        type: 'info',
+      },
+    )
+  } catch {
+    return
+  }
+  try {
+    const start = new Date()
+    const end = new Date()
+    end.setDate(end.getDate() + 60)
+    const result = await replanSchedule(deptId, toISO(start), toISO(end))
+    ElMessage.success(
+      `已重排：撤销 ${result.cleared} 个旧安排，重新分配 ${result.assigned} 个`,
+    )
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '重排未来班次失败'))
   }
 }
 

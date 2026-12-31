@@ -254,6 +254,27 @@ export function cancelSlot(slotId: number) {
   return http.post<{ ok: boolean }>(`/api/admin/slots/${slotId}/cancel`).then((res) => res.data)
 }
 
+export function deleteSlots(deptId: number, slotIds: number[]) {
+  return http
+    .post<{ ok: boolean; removed: number }>(
+      `/api/admin/departments/${deptId}/slots/delete`,
+      { slot_ids: slotIds },
+    )
+    .then((res) => res.data)
+}
+
+export function replanSchedule(deptId: number, start: string, end: string) {
+  return http
+    .post<{
+      ok: boolean
+      cleared: number
+      created: number
+      assigned: number
+      unfilled: number
+    }>(`/api/admin/departments/${deptId}/replan`, { start, end })
+    .then((res) => res.data)
+}
+
 /* ---------- 人员管理 ---------- */
 export interface PeopleOffice {
   id: number
@@ -366,7 +387,10 @@ export function deletePerson(personId: number) {
 
 export function reorderPeople(deptId: number, ids: number[]) {
   return http
-    .post<{ ok: boolean }>(`/api/admin/departments/${deptId}/people/reorder`, { ids })
+    .post<{ ok: boolean; future_pending: number }>(
+      `/api/admin/departments/${deptId}/people/reorder`,
+      { ids },
+    )
     .then((res) => res.data)
 }
 
@@ -405,6 +429,14 @@ export function createUnavailable(deptId: number, payload: UnavailablePayload) {
     .then((res) => res.data)
 }
 
+export interface CalendarAssignee {
+  duty_type: 'duty' | 'clean'
+  duty_type_label: string
+  office_name: string
+  person_name: string
+  status: string
+}
+
 /* ---------- 日历设置 ---------- */
 export interface CalendarDayInfo {
   day: string
@@ -421,6 +453,8 @@ export interface CalendarDayInfo {
   is_clean: boolean
   is_duty: boolean
   holiday_duty: boolean
+  is_past: boolean
+  assignees: CalendarAssignee[]
 }
 
 export interface CalendarResponse {

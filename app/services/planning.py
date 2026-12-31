@@ -3,7 +3,7 @@ from __future__ import annotations
 import secrets
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from ..config import now, settings
@@ -13,6 +13,7 @@ from ..models import (
     Assignment,
     AssignmentEvent,
     Department,
+    Notice,
     Office,
     Person,
     PersonUnavailable,
@@ -420,6 +421,8 @@ def _sync_day_slots(
     ).all()
     cancelled = 0
     for slot in slots:
+        if slot.status == "deleted":
+            continue
         valid = False
         if slot.duty_type == DUTY:
             valid = is_duty
@@ -533,6 +536,106 @@ def generate_slots(
 
     db.commit()
     return stats
+
+
+def delete_slots(db: Session, department_id: int, slot_ids: list[int]) -> int:
+    """删除班次（软删除班次本身，避免后台重新生成；同时清理分配与通知记录）。"""
+    if not slot_ids:
+        return 0
+    slots = db.scalars(
+        select(Slot).where(
+            Slot.department_id == department_id, Slot.id.in_(slot_ids)
+        )
+    ).all()
+    removed = 0
+    for slot in slots:
+        if slot.status == "deleted":
+            continue
+        assignment_ids = list(
+            db.scalars(select(Assignment.id).where(Assignment.slot_id == slot.id)).all()
+        )
+        if assignment_ids:
+            # 先解除引用，避免外键约束阻止删除
+            db.execute(
+                update(SwapIOU)
+                .where(SwapIOU.assignment_id.in_(assignment_ids))
+                .values(assignment_id=None)
+            )
+            db.execute(
+                update(Assignment)
+                .where(Assignment.parent_assignment_id.in_(assignment_ids))
+                .values(parent_assignment_id=None)
+            )
+            db.execute(
+                delete(Notice).where(Notice.assignment_id.in_(assignment_ids))
+            )
+            db.execute(
+                delete(AssignmentEvent).where(
+                    AssignmentEvent.assignment_id.in_(assignment_ids)
+                )
+            )
+            db.execute(delete(Assignment).where(Assignment.id.in_(assignment_ids)))
+        slot.current_assignment_id = None
+        slot.status = "deleted"
+        removed += 1
+    db.flush()
+    return removed
+
+
+def replan_future(
+    db: Session, department_id: int, start: date, end: date
+) -> dict[str, int]:
+    """按人员当前轮转顺序重排未来班次。
+
+    仅撤销尚未确认的轮值分配（已确认 / 默认接受的班次不受影响），
+    重置轮转游标后按新顺序重新分配。
+    """
+    today = now().date()
+    if start < today:
+        start = today
+    empty = {"cleared": 0, "created": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
+    if end < start:
+        return empty
+
+    slots = db.scalars(
+        select(Slot)
+        .join(Assignment, Assignment.id == Slot.current_assignment_id)
+        .where(
+            Slot.department_id == department_id,
+            Slot.day >= start,
+            Slot.day <= end,
+            Assignment.status == "pending",
+            Assignment.source == "rotation",
+        )
+        .order_by(Slot.day)
+    ).all()
+    cleared = 0
+    for slot in slots:
+        assignment = db.get(Assignment, slot.current_assignment_id)
+        if assignment is None:
+            continue
+        assignment.status = "cancelled"
+        assignment.note = "按人员新顺序重排"
+        db.execute(
+            delete(Notice).where(Notice.assignment_id == assignment.id)
+        )
+        db.add(
+            AssignmentEvent(
+                assignment_id=assignment.id, event_type="replanned_by_admin"
+            )
+        )
+        slot.current_assignment_id = None
+        slot.status = "open"
+        cleared += 1
+
+    for rotation in db.scalars(
+        select(Rotation).where(Rotation.department_id == department_id)
+    ).all():
+        rotation.cursor = 0
+    db.flush()
+
+    stats = generate_slots(db, department_id, start, end)
+    return {"cleared": cleared, **stats}
 
 
 def reassign_slot(

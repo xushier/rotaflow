@@ -172,6 +172,18 @@ function dayNum(day: string): number {
   return Number(day.slice(8))
 }
 
+const todayIso = toISO(new Date())
+
+function numClass(day: string): Record<string, boolean> {
+  const current = info(day)
+  if (!current) return {}
+  return {
+    'is-holiday': current.day_type === 'holiday',
+    'is-rest': current.day_type === 'rest',
+    'is-duty': isDutyDay(day),
+  }
+}
+
 function isDutyDay(day: string): boolean {
   const current = info(day)
   return !!current && (current.is_duty || current.holiday_duty)
@@ -181,6 +193,51 @@ function tagType(dayType: string): 'success' | 'warning' | 'danger' {
   if (dayType === 'rest') return 'warning'
   if (dayType === 'holiday') return 'danger'
   return 'success'
+}
+
+interface CellLine {
+  key: string
+  kind: 'duty' | 'clean'
+  label: string
+  name: string
+  pending: boolean
+}
+
+function cellLines(day: string): CellLine[] {
+  const current = info(day)
+  if (!current) return []
+  const lines: CellLine[] = []
+  const duty = current.assignees.filter((row) => row.duty_type === 'duty')
+  const clean = current.assignees.filter((row) => row.duty_type === 'clean')
+
+  if (duty.length) {
+    duty.forEach((row, index) =>
+      lines.push({
+        key: `duty-${index}`,
+        kind: 'duty',
+        label: '值',
+        name: row.person_name,
+        pending: false,
+      }),
+    )
+  } else if (current.is_duty || current.holiday_duty) {
+    lines.push({ key: 'duty-none', kind: 'duty', label: '值', name: '待排', pending: true })
+  }
+
+  if (clean.length) {
+    clean.forEach((row, index) =>
+      lines.push({
+        key: `clean-${index}`,
+        kind: 'clean',
+        label: '日',
+        name: row.person_name,
+        pending: false,
+      }),
+    )
+  } else if (current.is_clean) {
+    lines.push({ key: 'clean-none', kind: 'clean', label: '日', name: '待排', pending: true })
+  }
+  return lines
 }
 
 function sourceMark(item?: CalendarDayInfo): string {
@@ -195,6 +252,19 @@ function cellTip(day: string): string {
   if (!current) return ''
   const parts = [current.weekday, current.source]
   if (current.overridden) parts.push(`默认 ${current.base_type_label}`)
+  if (current.assignees.length) {
+    parts.push(
+      current.assignees
+        .map(
+          (row) =>
+            `${row.duty_type_label}${row.office_name ? `（${row.office_name}）` : ''} ${row.person_name}`,
+        )
+        .join('、'),
+    )
+  } else if (current.is_duty || current.is_clean) {
+    parts.push('暂未排班')
+  }
+  if (current.is_past) parts.push('历史')
   return parts.join(' · ')
 }
 
@@ -430,19 +500,20 @@ const typeOptions = [
 
     <div class="panel card">
       <div class="legend">
-        <el-tag type="success" effect="light" size="small" round>工作日</el-tag>
-        <el-tag v-if="rule.duty_enabled" type="warning" effect="light" size="small" round>
-          {{ dutyLegend }}
-        </el-tag>
-        <el-tag v-else type="info" effect="light" size="small" round>值班已关闭</el-tag>
-        <el-tag type="danger" effect="light" size="small" round>节假日 · 需开启值班</el-tag>
-        <span class="legend-note">值日：{{ cleanLegend }}</span>
+        <span class="legend-item"><i class="pip neutral" />工作日</span>
+        <span v-if="rule.duty_enabled" class="legend-item">
+          <i class="pip duty" />值班 · {{ dutyLegend }}
+        </span>
+        <span v-else class="legend-item"><i class="pip neutral" />值班已关闭</span>
+        <span class="legend-item"><i class="pip danger" />节假日</span>
+        <span class="legend-item"><i class="pip clean" />值日 · {{ cleanLegend }}</span>
+        <span class="legend-note">格子内「值 / 日」后为当天人员，过去日期为历史记录</span>
         <span class="legend-stats">
           本月：工作日 {{ monthSummary.work }} 天 · 休息日 {{ monthSummary.rest }} 天 ·
           节假日 {{ monthSummary.holiday }} 天 · 自定义 {{ monthSummary.custom }} 天
         </span>
         <HelpTip
-          text="虚线标签表示已覆盖默认规则；右上角「自 / 导 / 内」分别代表手工设置、CSV 导入、内置示例。"
+          text="右上角「自 / 导 / 内」分别代表手工设置、CSV 导入、内置示例；日历中的值班、值日人员来自排班表，过去日期即历史值班记录。"
         />
       </div>
 
@@ -453,16 +524,15 @@ const typeOptions = [
               class="cal-cell"
               :class="{
                 'is-out': !inCurrentMonth(data.day),
-                'is-custom': info(data.day)?.overridden,
                 'is-readonly': !auth.canEdit,
-                'is-rest-day': info(data.day)?.day_type === 'rest' && !isDutyDay(data.day),
-                'is-duty-day': isDutyDay(data.day),
+                'is-past': info(data.day)?.is_past,
+                'is-today': data.day === todayIso,
               }"
               :title="cellTip(data.day)"
               @click.stop="auth.canEdit && openDay(data.day)"
             >
               <div class="cal-head">
-                <span class="cal-num">{{ dayNum(data.day) }}</span>
+                <span class="cal-num" :class="numClass(data.day)">{{ dayNum(data.day) }}</span>
                 <span
                   v-if="sourceMark(info(data.day))"
                   class="cal-source"
@@ -471,33 +541,17 @@ const typeOptions = [
                   {{ sourceMark(info(data.day)) }}
                 </span>
               </div>
-              <div v-if="info(data.day)" class="cal-tags">
-                <el-tag
-                  :type="tagType(info(data.day)!.day_type)"
-                  size="small"
-                  effect="light"
-                  round
-                  class="cal-type-tag"
-                  :class="{ 'is-custom': info(data.day)!.source_kind !== 'system' }"
+              <div class="cal-lines">
+                <div
+                  v-for="line in cellLines(data.day)"
+                  :key="line.key"
+                  class="cal-line"
+                  :class="[line.kind, { 'is-pending': line.pending }]"
                 >
-                  {{ info(data.day)!.day_type_label }}
-                </el-tag>
-              </div>
-              <div class="cal-marks">
-                <span v-if="info(data.day)?.is_clean" class="mark clean">值日</span>
-                <span
-                  v-if="info(data.day)?.is_duty && !info(data.day)?.holiday_duty"
-                  class="mark duty"
-                >
-                  值班
-                </span>
-                <span
-                  v-if="info(data.day)?.holiday_duty"
-                  class="mark extra"
-                  title="节假日已开启值班"
-                >
-                  值班
-                </span>
+                  <i class="pip" />
+                  <span class="cal-line-label">{{ line.label }}</span>
+                  <span class="cal-line-name">{{ line.name }}</span>
+                </div>
               </div>
             </div>
           </template>
@@ -645,10 +699,42 @@ const typeOptions = [
 .legend {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 14px;
   flex-wrap: wrap;
   padding: 14px 18px;
   border-bottom: 1px solid var(--line-soft);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.legend .pip {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.legend .pip.neutral {
+  background: var(--text-faint);
+  opacity: 0.6;
+}
+
+.legend .pip.duty {
+  background: #f59e0b;
+}
+
+.legend .pip.clean {
+  background: #10b981;
+}
+
+.legend .pip.danger {
+  background: #dc2626;
 }
 
 .legend-stats {
@@ -769,7 +855,7 @@ const typeOptions = [
 }
 
 .calendar-wrap :deep(.el-calendar-day) {
-  height: 92px;
+  height: 84px;
   padding: 6px 8px;
 }
 
@@ -779,10 +865,12 @@ const typeOptions = [
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+  padding: 2px 1px;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: 4px;
   outline: none;
+  transition: background 0.16s ease;
 }
 
 .cal-cell.is-readonly {
@@ -791,15 +879,6 @@ const typeOptions = [
 
 .cal-cell:hover {
   background: var(--hover-bg);
-}
-
-/* 值班日淡琥珀底，其余休息日淡灰底，随排班规则变化 */
-.cal-cell.is-rest-day {
-  background: rgba(100, 116, 139, 0.08);
-}
-
-.cal-cell.is-duty-day {
-  background: rgba(245, 158, 11, 0.08);
 }
 
 .cal-head {
@@ -811,67 +890,98 @@ const typeOptions = [
 .cal-num {
   font-size: 13.5px;
   font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-num.is-holiday {
+  color: #dc2626;
+}
+
+.cal-num.is-rest {
+  color: var(--text-faint);
+}
+
+.cal-num.is-duty {
+  color: #b45309;
+}
+
+.cal-cell.is-today .cal-num {
+  color: var(--brand);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 .is-out .cal-num,
-.is-out .cal-tags,
-.is-out .cal-marks {
-  opacity: 0.4;
+.is-out .cal-lines,
+.is-out .cal-source {
+  opacity: 0.42;
 }
 
-.cal-tags {
+.cal-lines {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cal-line {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
-  overflow: hidden;
   gap: 4px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-muted);
 }
 
-.cal-cell :deep(.cal-type-tag.is-custom) {
-  border-style: dashed;
+.cal-line .pip {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 50%;
+}
+
+.cal-line.duty .pip {
+  background: #f59e0b;
+}
+
+.cal-line.clean .pip {
+  background: #10b981;
+}
+
+.cal-line.is-pending {
+  color: var(--text-faint);
+}
+
+.cal-line.is-pending .pip {
   background: transparent;
+  border: 1px solid currentColor;
+}
+
+.cal-line-label {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.cal-line-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cal-cell.is-past .cal-line-name {
+  color: var(--text-faint);
 }
 
 .cal-source {
   margin-left: auto;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 2px;
-  border-radius: 3px;
-  font-size: 10px;
-  line-height: 15px;
-  text-align: center;
+  font-size: 9.5px;
+  line-height: 1;
   color: var(--brand);
-  background: var(--brand-soft);
-}
-
-.cal-marks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: auto;
-}
-
-.mark {
-  font-size: 11px;
-  line-height: 17px;
-  padding: 0 5px;
-  border-radius: 4px;
-}
-
-.mark.clean {
-  color: #047857;
-  background: #ecfdf5;
-}
-
-.mark.duty {
-  color: #b45309;
-  background: #fffbeb;
-}
-
-.mark.extra {
-  color: #b91c1c;
-  background: #fef2f2;
+  opacity: 0.7;
 }
 
 .batch-card {
@@ -930,13 +1040,14 @@ const typeOptions = [
     padding: 4px;
   }
 
-  .cal-tags {
-    display: none;
+  .cal-line {
+    font-size: 10px;
+    line-height: 13px;
+    gap: 3px;
   }
 
-  .mark {
-    font-size: 10px;
-    padding: 0 3px;
+  .cal-line-label {
+    display: none;
   }
 
   .batch-form :deep(.el-form-item) {

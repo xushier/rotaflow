@@ -280,18 +280,64 @@ def reorder_people(dept_id: int, payload: ReorderIn, db: Session = Depends(get_d
     rotation_ids = db.scalars(
         select(Rotation.id).where(Rotation.department_id == dept_id)
     ).all()
+    anchors: dict[int, int] = {}
+    rotations: dict[int, Rotation] = {}
+    members_by_rotation: dict[int, list[RotationMember]] = {}
     if rotation_ids:
+        rotations = {
+            rotation.id: rotation
+            for rotation in db.scalars(
+                select(Rotation).where(Rotation.id.in_(rotation_ids))
+            ).all()
+        }
         members = db.scalars(
             select(RotationMember).where(
-                RotationMember.rotation_id.in_(rotation_ids),
-                RotationMember.person_id.in_(list(order_map)),
+                RotationMember.rotation_id.in_(rotation_ids)
             )
         ).all()
         for member in members:
-            member.sort_order = order_map[member.person_id]
+            members_by_rotation.setdefault(member.rotation_id, []).append(member)
+        # 记录调整前“下一位”值班的人，调整后锚定同一人，避免顺序变化导致跳人或重复
+        for rotation_id, rows in members_by_rotation.items():
+            ordered = sorted(rows, key=lambda member: (member.sort_order, member.id))
+            rotation = rotations.get(rotation_id)
+            if ordered and rotation is not None:
+                anchors[rotation_id] = ordered[rotation.cursor % len(ordered)].person_id
+        for member in members:
+            if member.person_id in order_map:
+                member.sort_order = order_map[member.person_id]
+        db.flush()
+        for rotation_id, person_id in anchors.items():
+            ordered = sorted(
+                members_by_rotation[rotation_id],
+                key=lambda member: (member.sort_order, member.id),
+            )
+            index = next(
+                (
+                    position
+                    for position, member in enumerate(ordered)
+                    if member.person_id == person_id
+                ),
+                None,
+            )
+            if index is not None:
+                rotations[rotation_id].cursor = index
+
+    future_pending = db.scalar(
+        select(func.count())
+        .select_from(Assignment)
+        .join(Slot, Slot.id == Assignment.slot_id)
+        .where(
+            Slot.department_id == dept_id,
+            Slot.day >= now().date(),
+            Slot.status != "deleted",
+            Assignment.status == "pending",
+            Assignment.source == "rotation",
+        )
+    ) or 0
 
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "future_pending": future_pending}
 
 
 @router.patch("/people/{person_id}", dependencies=[Depends(require_editor)])

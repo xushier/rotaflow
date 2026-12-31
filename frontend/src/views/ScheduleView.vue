@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   assignSlot,
   cancelSlot,
+  deleteSlots,
   fetchCandidates,
   fetchSchedule,
   generateSchedule,
@@ -13,13 +14,16 @@ import {
 } from '@/api/admin'
 import { errorMessage } from '@/api/http'
 import HelpTip from '@/components/HelpTip.vue'
+import ScheduleTimeline from '@/components/ScheduleTimeline.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useDepartmentStore } from '@/stores/department'
 
 type DutyType = '' | 'duty' | 'clean'
 type TabName = 'all' | 'duty' | 'clean'
+type ViewMode = 'list' | 'timeline'
 
 const PAGE_SIZE = 20
+const TIMELINE_PAGE_SIZE = 500
 
 const auth = useAuthStore()
 const deptStore = useDepartmentStore()
@@ -51,10 +55,17 @@ const applied = reactive({
 })
 
 const activeTab = ref<TabName>('all')
+const viewMode = ref<ViewMode>('list')
 const page = ref(1)
 const loading = ref(false)
 const generating = ref(false)
+const deleting = ref(false)
 const data = ref<ScheduleResponse | null>(null)
+const selectedSlots = ref<ScheduleItem[]>([])
+
+const pageSize = computed(() =>
+  viewMode.value === 'timeline' ? TIMELINE_PAGE_SIZE : PAGE_SIZE,
+)
 
 const items = computed(() => data.value?.items ?? [])
 const offices = computed(() => data.value?.offices ?? [])
@@ -81,7 +92,7 @@ async function load() {
       duty_type: applied.duty,
       office_id: applied.office,
       page: page.value,
-      page_size: PAGE_SIZE,
+      page_size: pageSize.value,
     })
   } catch (error: any) {
     if (error?.response?.status !== 401) {
@@ -144,6 +155,72 @@ function handleTabChange(name: TabName) {
 function handlePageChange(next: number) {
   page.value = next
   load()
+}
+
+watch(viewMode, () => {
+  page.value = 1
+  selectedSlots.value = []
+  load()
+})
+
+const todayIso = toISO(new Date())
+
+function isPast(row: ScheduleItem): boolean {
+  return row.day < todayIso
+}
+
+type Preset = 'prev60' | 'next60' | 'month'
+
+function applyPreset(preset: Preset) {
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  if (preset === 'prev60') {
+    const from = new Date(start)
+    from.setDate(from.getDate() - 60)
+    draftRange.value = [toISO(from), toISO(start)]
+  } else if (preset === 'next60') {
+    const end = new Date(start)
+    end.setDate(end.getDate() + 60)
+    draftRange.value = [toISO(start), toISO(end)]
+  } else {
+    const first = new Date(start.getFullYear(), start.getMonth(), 1)
+    const last = new Date(start.getFullYear(), start.getMonth() + 1, 0)
+    draftRange.value = [toISO(first), toISO(last)]
+  }
+  applyFilters()
+}
+
+async function handleDelete(rows: ScheduleItem[]) {
+  const deptId = deptStore.currentId
+  if (!deptId || rows.length === 0) return
+  deleting.value = true
+  try {
+    const result = await deleteSlots(
+      deptId,
+      rows.map((row) => row.slot_id),
+    )
+    ElMessage.success(`已删除 ${result.removed} 个班次`)
+    selectedSlots.value = []
+    await load()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '删除失败'))
+  } finally {
+    deleting.value = false
+  }
+}
+
+async function handleBatchDelete() {
+  if (!selectedSlots.value.length) return
+  try {
+    await ElMessageBox.confirm(
+      `将删除选中的 ${selectedSlots.value.length} 个班次，通知记录一并清除，且不会被自动重新生成。`,
+      '删除班次',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  await handleDelete(selectedSlots.value)
 }
 
 async function handleGenerate() {
@@ -305,6 +382,12 @@ function initial(name: string): string {
             <el-button text @click="resetFilters">重置</el-button>
           </el-form-item>
         </el-form>
+        <div class="presets">
+          <span class="presets-label">快捷范围</span>
+          <el-button size="small" text @click="applyPreset('prev60')">过去两月</el-button>
+          <el-button size="small" text @click="applyPreset('month')">本月</el-button>
+          <el-button size="small" text @click="applyPreset('next60')">未来两月</el-button>
+        </div>
       </div>
 
       <div class="tabs-body">
@@ -313,12 +396,37 @@ function initial(name: string): string {
           <el-tab-pane label="值班" name="duty" />
           <el-tab-pane label="值日" name="clean" />
         </el-tabs>
+        <div class="view-switch">
+          <el-radio-group v-model="viewMode" size="small">
+            <el-radio-button value="list">列表</el-radio-button>
+            <el-radio-button value="timeline">时间线</el-radio-button>
+          </el-radio-group>
+        </div>
       </div>
 
-      <div class="table-wrap">
-        <el-table v-loading="loading" :data="items" empty-text="该时间范围内暂无班次" style="width: 100%">
-          <el-table-column label="日期" width="132">
-            <template #default="{ row }">{{ dateLabel(row) }}</template>
+      <div v-if="auth.canEdit && viewMode === 'list' && selectedSlots.length" class="bulk-bar">
+        <span>已选 {{ selectedSlots.length }} 个班次</span>
+        <el-button size="small" type="danger" plain :loading="deleting" @click="handleBatchDelete">
+          批量删除
+        </el-button>
+      </div>
+
+      <div v-show="viewMode === 'list'" class="table-wrap">
+        <el-table
+          v-loading="loading"
+          :data="items"
+          empty-text="该时间范围内暂无班次"
+          style="width: 100%"
+          @selection-change="(rows: ScheduleItem[]) => (selectedSlots = rows)"
+        >
+          <el-table-column v-if="auth.canEdit" type="selection" width="44" />
+          <el-table-column label="日期" width="150">
+            <template #default="{ row }">
+              <span>{{ dateLabel(row) }}</span>
+              <el-tag v-if="isPast(row)" size="small" effect="plain" type="info" class="past-tag">
+                历史
+              </el-tag>
+            </template>
           </el-table-column>
           <el-table-column label="类型" width="92">
             <template #default="{ row }">
@@ -361,7 +469,7 @@ function initial(name: string): string {
           <el-table-column
             v-if="auth.canEdit"
             label="操作"
-            width="156"
+            width="232"
             align="right"
             fixed="right"
             class-name="action-cell"
@@ -389,17 +497,32 @@ function initial(name: string): string {
                     </el-button>
                   </template>
                 </el-popconfirm>
+                <el-popconfirm
+                  title="删除后不再自动生成，通知记录一并清除。确认删除？"
+                  confirm-button-text="删除"
+                  cancel-button-text="返回"
+                  width="240"
+                  @confirm="handleDelete([row])"
+                >
+                  <template #reference>
+                    <el-button size="small" text type="danger">删除</el-button>
+                  </template>
+                </el-popconfirm>
               </div>
             </template>
           </el-table-column>
         </el-table>
       </div>
 
-      <div class="pager">
+      <div v-show="viewMode === 'timeline'" class="table-wrap timeline-wrap">
+        <ScheduleTimeline :items="items" :loading="loading" @select="openAdjust" />
+      </div>
+
+      <div v-if="viewMode === 'list'" class="pager">
         <el-pagination
           layout="total, prev, pager, next"
           :total="total"
-          :page-size="PAGE_SIZE"
+          :page-size="pageSize"
           :current-page="page"
           @current-change="handlePageChange"
         />
@@ -507,6 +630,55 @@ function initial(name: string): string {
 
 .tabs-body {
   padding: 4px 18px 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tabs-body :deep(.el-tabs) {
+  flex: 1;
+  min-width: 0;
+}
+
+.view-switch {
+  flex-shrink: 0;
+  padding-top: 4px;
+}
+
+.presets {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0 8px;
+}
+
+.presets-label {
+  font-size: 12px;
+  color: var(--text-faint);
+  margin-right: 4px;
+}
+
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 18px 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--soft-bg);
+  border: 1px solid var(--line-soft);
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.past-tag {
+  margin-left: 6px;
+  transform: scale(0.86);
+  transform-origin: left center;
+}
+
+.timeline-wrap {
+  padding-bottom: 6px;
 }
 
 .tabs-body :deep(.el-tabs__header) {

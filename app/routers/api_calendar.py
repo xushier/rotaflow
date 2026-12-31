@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..config import now, settings
 from ..db import get_db
 from ..models import CalendarDay, Department, HolidayDutyDay, ScheduleRule
+from ..models import Assignment, Office, Person, Slot
 from ..services.calendar import (
     CLEAN_MODE_LABELS,
     TYPE_LABELS,
@@ -137,6 +138,34 @@ def calendar_view(
     )
 
     resolver = CalendarResolver(db, dept_id, range_start, range_end)
+    today = now().date()
+
+    # 当月已排班人员：用于日历回溯历史值班 / 值日
+    assignee_rows = db.execute(
+        select(Slot.day, Slot.duty_type, Office.name, Person.name, Assignment.status)
+        .join(Assignment, Assignment.id == Slot.current_assignment_id)
+        .outerjoin(Office, Office.id == Slot.office_id)
+        .outerjoin(Person, Person.id == Assignment.person_id)
+        .where(
+            Slot.department_id == dept_id,
+            Slot.day >= range_start,
+            Slot.day <= range_end,
+            Slot.status != "deleted",
+            Assignment.status.in_(("pending", "confirmed", "auto_accepted")),
+        )
+    ).all()
+    assignees: dict[date, list[dict]] = {}
+    for slot_day, duty_type, office_name, person_name, assign_status in assignee_rows:
+        assignees.setdefault(slot_day, []).append(
+            {
+                "duty_type": duty_type,
+                "duty_type_label": "值班" if duty_type == "duty" else "值日",
+                "office_name": office_name or "",
+                "person_name": person_name or "",
+                "status": assign_status,
+            }
+        )
+
     items = []
     counts = {"work": 0, "rest": 0, "holiday": 0}
     custom_count = 0
@@ -170,6 +199,11 @@ def calendar_view(
                 "is_clean": resolver.is_clean(day),
                 "is_duty": resolver.is_duty(day),
                 "holiday_duty": day in duty_days,
+                "is_past": day < today,
+                "assignees": sorted(
+                    assignees.get(day, []),
+                    key=lambda row: (row["duty_type"] != "duty", row["office_name"]),
+                ),
             }
         )
         day += timedelta(days=1)
