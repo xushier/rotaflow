@@ -533,7 +533,7 @@ def slot_candidates(slot_id: int, db: Session = Depends(get_db)):
     slot = db.get(Slot, slot_id)
     if slot is None:
         raise HTTPException(status_code=404, detail="班次不存在")
-    people = eligible_people(db, slot)
+    people = eligible_people(db, slot, exclude_assignment_id=slot.current_assignment_id)
     offices = {
         o.id: o
         for o in db.scalars(

@@ -233,7 +233,7 @@ async function handleGenerate() {
   try {
     const result = await generateSchedule(deptId, applied.range[0], applied.range[1])
     ElMessage.success(
-      `已生成 ${result.created} 个班次，分配 ${result.assigned} 个，待补 ${result.unfilled} 个`,
+      `已补齐 ${result.created} 个班次，分配 ${result.assigned} 个，待补 ${result.unfilled} 个`,
     )
     page.value = 1
     await load()
@@ -251,6 +251,19 @@ const adjustSubmitting = ref(false)
 const activeSlot = ref<ScheduleItem | null>(null)
 const candidates = ref<Candidate[]>([])
 const selectedPerson = ref<number | null>(null)
+
+/** 候选人下拉：若当前人员不在候选人里（停用/请假等），补一条“当前”选项，避免只显示人员编号 */
+const personOptions = computed(() => {
+  const list = candidates.value.map((person) => ({
+    id: person.id,
+    label: person.office_name ? `${person.name}（${person.office_name}）` : person.name,
+  }))
+  const current = activeSlot.value?.assignment
+  if (current && !list.some((item) => item.id === current.person_id)) {
+    list.unshift({ id: current.person_id, label: `${current.person_name}（当前）` })
+  }
+  return list
+})
 
 async function openAdjust(row: ScheduleItem) {
   activeSlot.value = row
@@ -338,6 +351,7 @@ function initial(name: string): string {
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
+        <HelpTip text="生成排班 = 按日历规则补齐范围内缺失的班次，并按轮转顺序给空缺班次指派人员：手动取消、删除的班次都会重新生成；已有人且未取消的班次（含手动调整的结果）不会变动；日历里改成休息日的班次不会被补回。" />
         <el-button type="primary" :loading="generating" @click="handleGenerate">生成排班</el-button>
       </div>
     </div>
@@ -498,7 +512,7 @@ function initial(name: string): string {
                   </template>
                 </el-popconfirm>
                 <el-popconfirm
-                  title="删除后不再自动生成，通知记录一并清除。确认删除？"
+                  title="删除会清空该班次与通知记录；下次点击“生成排班”会按轮转重新补上。确认删除？"
                   confirm-button-text="删除"
                   cancel-button-text="返回"
                   width="240"
@@ -547,9 +561,9 @@ function initial(name: string): string {
             style="width: 100%"
           >
             <el-option
-              v-for="person in candidates"
+              v-for="person in personOptions"
               :key="person.id"
-              :label="person.office_name ? `${person.name}（${person.office_name}）` : person.name"
+              :label="person.label"
               :value="person.id"
             />
           </el-select>

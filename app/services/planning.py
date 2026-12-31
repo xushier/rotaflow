@@ -336,7 +336,10 @@ def assign_slot(db: Session, slot: Slot) -> Assignment | None:
 
 
 def eligible_people(
-    db: Session, slot: Slot, exclude_person_id: int | None = None
+    db: Session,
+    slot: Slot,
+    exclude_person_id: int | None = None,
+    exclude_assignment_id: int | None = None,
 ) -> list[Person]:
     stmt = select(Person).where(Person.active.is_(True))
     if slot.duty_type == DUTY:
@@ -350,7 +353,7 @@ def eligible_people(
             continue
         if not is_available(db, person.id, slot.day):
             continue
-        if has_conflict(db, person.id, slot.day):
+        if has_conflict(db, person.id, slot.day, exclude_assignment_id):
             continue
         result.append(person)
     return result
@@ -385,7 +388,9 @@ def _get_or_create_slot(
         )
         db.add(slot)
         db.flush()
-    elif slot.status == "cancelled_calendar":
+    elif slot.status in ("cancelled_calendar", "cancelled", "deleted"):
+        # 生成排班时把这些班次重新打开：日历取消的班次只在当天重新需要值班/值日时才会走到这里，
+        # 手动取消 / 删除的班次则按轮转顺序重新指派
         slot.status = "open"
         slot.current_assignment_id = None
     return slot
