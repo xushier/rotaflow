@@ -386,7 +386,11 @@ def delete_person(person_id: int, db: Session = Depends(get_db)):
     )
     if assigned:
         raise HTTPException(
-            status_code=400, detail="该人员已有排班记录，不能删除；请改用停用"
+            status_code=400,
+            detail=(
+                f"该人员已有 {assigned} 条排班记录，不能删除；"
+                "可改用停用，或由管理员在系统设置中彻底删除该部门"
+            ),
         )
     iou = db.scalar(
         select(func.count())
@@ -397,7 +401,11 @@ def delete_person(person_id: int, db: Session = Depends(get_db)):
     )
     if iou:
         raise HTTPException(
-            status_code=400, detail="该人员存在换班记录，不能删除；请改用停用"
+            status_code=400,
+            detail=(
+                f"该人员有 {iou} 条换班记录，不能删除；"
+                "可改用停用，或由管理员在系统设置中彻底删除该部门"
+            ),
         )
 
     dept_id = person.department_id
@@ -446,7 +454,7 @@ def delete_office(office_id: int, db: Session = Depends(get_db)):
     if people_count:
         raise HTTPException(
             status_code=400,
-            detail=f"该办公室下还有 {people_count} 名人员，请先调整人员所属办公室",
+            detail=f"该办公室下还有 {people_count} 名人员（含已停用），请先调整人员所属办公室",
         )
 
     slot_ids = db.scalars(select(Slot.id).where(Slot.office_id == office_id)).all()

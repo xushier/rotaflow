@@ -202,10 +202,6 @@ async function loadDepartments() {
 }
 
 async function removeDepartment(row: Department) {
-  if (row.people_count > 0 || row.office_count > 0) {
-    ElMessage.warning('部门内还有人员或办公室，请先清空后再删除')
-    return
-  }
   try {
     await ElMessageBox.confirm(
       `确定删除部门“${row.name}”吗？该部门的日历设置、通知策略等配置将一并删除，且无法恢复。`,
@@ -219,8 +215,33 @@ async function removeDepartment(row: Department) {
     await deleteDepartment(row.id)
     ElMessage.success(`已删除部门：${row.name}`)
     await loadDepartments()
+    return
   } catch (error) {
-    ElMessage.error(errorMessage(error, '删除部门失败'))
+    const reason = errorMessage(error, '删除部门失败')
+    // 被人员 / 办公室 / 排班记录挡住时，提供连同数据一起彻底删除
+    if (!reason.includes('彻底删除')) {
+      ElMessage.error(reason)
+      return
+    }
+    try {
+      await ElMessageBox.confirm(
+        `${reason}。\n\n彻底删除将一并清除该部门的人员（含已停用）、办公室、全部班次与排班记录、通知与操作记录、换班与欠班，且无法恢复。\n\n确认彻底删除“${row.name}”？`,
+        '彻底删除部门',
+        { type: 'warning', confirmButtonText: '彻底删除', cancelButtonText: '取消' },
+      )
+    } catch {
+      return
+    }
+    try {
+      const res = await deleteDepartment(row.id, true)
+      const purged = res.purged ?? {}
+      ElMessage.success(
+        `已彻底删除部门：${row.name}（人员 ${purged.people ?? 0}、办公室 ${purged.offices ?? 0}、班次 ${purged.slots ?? 0}）`,
+      )
+      await loadDepartments()
+    } catch (error) {
+      ElMessage.error(errorMessage(error, '彻底删除部门失败'))
+    }
   }
 }
 </script>
@@ -417,7 +438,7 @@ async function removeDepartment(row: Department) {
               <div>
                 <h3>
                   部门管理
-                  <HelpTip text="仅空部门（无人员、无办公室、无排班）可删除，删除后不可恢复。" />
+                  <HelpTip text="空部门可直接删除；部门内有人员或排班记录时会提示“彻底删除”，连同人员（含停用）、办公室、班次与通知记录一并清除，操作不可恢复。" />
                 </h3>
               </div>
               <el-button
@@ -437,11 +458,21 @@ async function removeDepartment(row: Department) {
               style="width: 100%"
             >
               <el-table-column label="部门" min-width="160" prop="name" />
-              <el-table-column label="在职人员" width="100" align="center">
-                <template #default="{ row }">{{ row.people_count }}</template>
+              <el-table-column label="人员" width="120" align="center">
+                <template #default="{ row }">
+                  {{ row.people_count }}
+                  <span v-if="row.people_total > row.people_count" class="muted">
+                    （停用 {{ row.people_total - row.people_count }}）
+                  </span>
+                </template>
               </el-table-column>
-              <el-table-column label="办公室" width="90" align="center">
-                <template #default="{ row }">{{ row.office_count }}</template>
+              <el-table-column label="办公室" width="110" align="center">
+                <template #default="{ row }">
+                  {{ row.office_count }}
+                  <span v-if="row.office_total > row.office_count" class="muted">
+                    （停用 {{ row.office_total - row.office_count }}）
+                  </span>
+                </template>
               </el-table-column>
               <el-table-column label="未来班次" width="100" align="center">
                 <template #default="{ row }">{{ row.upcoming }}</template>

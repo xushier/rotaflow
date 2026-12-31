@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..config import now, settings
@@ -15,10 +15,13 @@ from ..models import (
     CalendarDay,
     Department,
     HolidayDutyDay,
+    Notice,
     NotifyPolicy,
     NotifyTemplate,
     Office,
     Person,
+    PersonUnavailable,
+    PriorityCredit,
     Rotation,
     RotationMember,
     ScheduleRule,
@@ -143,6 +146,16 @@ def list_departments(db: Session = Depends(get_db)):
             .select_from(Office)
             .where(Office.department_id == dept.id, Office.active.is_(True))
         )
+        people_total = db.scalar(
+            select(func.count())
+            .select_from(Person)
+            .where(Person.department_id == dept.id)
+        )
+        office_total = db.scalar(
+            select(func.count())
+            .select_from(Office)
+            .where(Office.department_id == dept.id)
+        )
         upcoming = db.scalar(
             select(func.count())
             .select_from(Slot)
@@ -163,6 +176,8 @@ def list_departments(db: Session = Depends(get_db)):
                 "name": dept.name,
                 "people_count": people or 0,
                 "office_count": offices or 0,
+                "people_total": people_total or 0,
+                "office_total": office_total or 0,
                 "upcoming": upcoming or 0,
                 "unfilled": unfilled or 0,
             }
@@ -187,11 +202,94 @@ def create_department(payload: DepartmentIn, db: Session = Depends(get_db)):
     return {"ok": True, "id": dept.id, "name": dept.name}
 
 
+def _purge_department(db: Session, dept_id: int) -> dict[str, int]:
+    """彻底删除部门及其全部数据：人员、办公室、班次、分配、通知、台账、换班与欠班。"""
+    slot_ids = select(Slot.id).where(Slot.department_id == dept_id)
+    assignment_ids = select(Assignment.id).where(Assignment.slot_id.in_(slot_ids))
+    people_ids = select(Person.id).where(Person.department_id == dept_id)
+    office_ids = select(Office.id).where(Office.department_id == dept_id)
+    rotation_ids = select(Rotation.id).where(Rotation.department_id == dept_id)
+
+    stats = {
+        "people": db.scalar(
+            select(func.count()).select_from(Person).where(Person.department_id == dept_id)
+        )
+        or 0,
+        "offices": db.scalar(
+            select(func.count()).select_from(Office).where(Office.department_id == dept_id)
+        )
+        or 0,
+        "slots": db.scalar(
+            select(func.count()).select_from(Slot).where(Slot.department_id == dept_id)
+        )
+        or 0,
+        "assignments": db.scalar(
+            select(func.count())
+            .select_from(Assignment)
+            .where(Assignment.slot_id.in_(slot_ids))
+        )
+        or 0,
+        "notices": db.scalar(
+            select(func.count())
+            .select_from(Notice)
+            .where(Notice.assignment_id.in_(assignment_ids))
+        )
+        or 0,
+    }
+
+    # 先删引用方，再删被引用行，避免外键约束报错
+    db.execute(delete(SwapIOU).where(SwapIOU.department_id == dept_id))
+    db.execute(delete(Notice).where(Notice.assignment_id.in_(assignment_ids)))
+    db.execute(
+        delete(AssignmentEvent).where(AssignmentEvent.assignment_id.in_(assignment_ids))
+    )
+    db.execute(
+        update(Assignment)
+        .where(Assignment.parent_assignment_id.in_(assignment_ids))
+        .values(parent_assignment_id=None)
+    )
+    db.execute(delete(Assignment).where(Assignment.slot_id.in_(slot_ids)))
+    db.execute(
+        update(Slot)
+        .where(Slot.department_id == dept_id)
+        .values(current_assignment_id=None)
+    )
+    db.execute(delete(Slot).where(Slot.department_id == dept_id))
+    db.execute(delete(RotationMember).where(RotationMember.rotation_id.in_(rotation_ids)))
+    db.execute(delete(Rotation).where(Rotation.department_id == dept_id))
+    db.execute(
+        delete(PersonUnavailable).where(PersonUnavailable.person_id.in_(people_ids))
+    )
+    db.execute(
+        delete(PriorityCredit).where(
+            or_(
+                PriorityCredit.person_id.in_(people_ids),
+                PriorityCredit.office_id.in_(office_ids),
+            )
+        )
+    )
+    db.execute(delete(Person).where(Person.department_id == dept_id))
+    db.execute(delete(NotifyPolicy).where(NotifyPolicy.department_id == dept_id))
+    db.execute(delete(NotifyTemplate).where(NotifyTemplate.department_id == dept_id))
+    db.execute(delete(CalendarDay).where(CalendarDay.department_id == dept_id))
+    db.execute(delete(HolidayDutyDay).where(HolidayDutyDay.department_id == dept_id))
+    db.execute(delete(ScheduleRule).where(ScheduleRule.department_id == dept_id))
+    db.execute(delete(Office).where(Office.department_id == dept_id))
+    db.flush()
+    return stats
+
+
 @router.delete("/departments/{dept_id}", dependencies=[Depends(require_admin_user)])
-def delete_department(dept_id: int, db: Session = Depends(get_db)):
+def delete_department(dept_id: int, purge: bool = False, db: Session = Depends(get_db)):
     dept = db.get(Department, dept_id)
     if dept is None:
         raise HTTPException(status_code=404, detail="部门不存在")
+
+    if purge:
+        stats = _purge_department(db, dept_id)
+        db.delete(dept)
+        db.commit()
+        return {"ok": True, "purged": stats}
 
     def count(model) -> int:
         return db.scalar(
@@ -203,13 +301,17 @@ def delete_department(dept_id: int, db: Session = Depends(get_db)):
     people_count = count(Person)
     if people_count:
         raise HTTPException(
-            status_code=400, detail=f"该部门下还有 {people_count} 名人员，请先删除人员"
+            status_code=400,
+            detail=(
+                f"该部门下还有 {people_count} 名人员（含已停用），"
+                "请先删除人员，或改用彻底删除"
+            ),
         )
     office_count = count(Office)
     if office_count:
         raise HTTPException(
             status_code=400,
-            detail=f"该部门下还有 {office_count} 个办公室，请先删除办公室",
+            detail=f"该部门下还有 {office_count} 个办公室，请先删除办公室，或改用彻底删除",
         )
     assigned = db.scalar(
         select(func.count())
@@ -218,7 +320,9 @@ def delete_department(dept_id: int, db: Session = Depends(get_db)):
         .where(Slot.department_id == dept_id)
     )
     if assigned:
-        raise HTTPException(status_code=400, detail="该部门已有排班记录，不能删除")
+        raise HTTPException(
+            status_code=400, detail="该部门已有排班记录，不能删除；请改用彻底删除"
+        )
 
     # 空部门可能有系统自动生成但尚未分配的班次，一并清理
     db.execute(delete(Slot).where(Slot.department_id == dept_id))

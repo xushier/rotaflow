@@ -18,6 +18,8 @@ export interface Department {
   name: string
   people_count: number
   office_count: number
+  people_total: number
+  office_total: number
   upcoming: number
   unfilled: number
 }
@@ -124,9 +126,12 @@ export function createDepartment(name: string) {
     .then((res) => res.data)
 }
 
-export function deleteDepartment(deptId: number) {
+export function deleteDepartment(deptId: number, purge = false) {
   return http
-    .delete<{ ok: boolean }>(`/api/admin/departments/${deptId}`)
+    .delete<{ ok: boolean; purged?: Record<string, number> }>(
+      `/api/admin/departments/${deptId}`,
+      purge ? { params: { purge: true } } : undefined,
+    )
     .then((res) => res.data)
 }
 
