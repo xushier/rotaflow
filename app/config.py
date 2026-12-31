@@ -91,7 +91,7 @@ class Settings:
 
     handoff_confirm_minutes: int = int(os.getenv("HANDOFF_CONFIRM_MINUTES", "60"))
     worker_interval_seconds: int = int(os.getenv("WORKER_INTERVAL_SECONDS", "20"))
-    plan_horizon_days: int = int(os.getenv("PLAN_HORIZON_DAYS", "30"))
+    plan_horizon_days: int = int(os.getenv("PLAN_HORIZON_DAYS", "60"))
 
 
 settings = Settings()

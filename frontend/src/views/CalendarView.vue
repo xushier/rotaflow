@@ -9,6 +9,7 @@ import {
   resetCalendarDay,
   setCalendarDay,
   setCalendarRange,
+  setHolidayDutyRange,
   toggleHolidayDuty,
   updateScheduleRule,
   type CalendarDayInfo,
@@ -39,6 +40,7 @@ const rule = reactive<ScheduleRule>({
   duty_enabled: true,
   duty_weekdays: [5],
   duty_rest_only: true,
+  holiday_duty: true,
   clean_enabled: true,
   clean_mode: 'first_workday',
   clean_weekdays: [0],
@@ -103,6 +105,7 @@ function applyRule(data: ScheduleRule) {
   rule.duty_enabled = data.duty_enabled
   rule.duty_weekdays = [...data.duty_weekdays]
   rule.duty_rest_only = data.duty_rest_only
+  rule.holiday_duty = data.holiday_duty
   rule.clean_enabled = data.clean_enabled
   rule.clean_mode = data.clean_mode
   rule.clean_weekdays = [...data.clean_weekdays]
@@ -133,6 +136,46 @@ async function saveRule() {
     ElMessage.error(errorMessage(error, '保存规则失败'))
   } finally {
     savingRule.value = false
+  }
+}
+
+const holidayRangeVisible = ref(false)
+const savingHolidayRange = ref(false)
+const holidayRange = reactive({ start: '', end: '', enabled: true })
+
+function openHolidayRange() {
+  const holidays = monthItems.value.filter((item) => item.day_type === 'holiday')
+  const today = toISO(new Date())
+  holidayRange.start = holidays[0]?.day || today
+  holidayRange.end = holidays[holidays.length - 1]?.day || today
+  holidayRange.enabled = true
+  holidayRangeVisible.value = true
+}
+
+async function saveHolidayRange() {
+  const deptId = deptStore.currentId
+  if (!deptId) return
+  if (!holidayRange.start || !holidayRange.end) {
+    ElMessage.warning('请选择起止日期')
+    return
+  }
+  if (holidayRange.end < holidayRange.start) {
+    ElMessage.warning('结束日期不能早于开始日期')
+    return
+  }
+  savingHolidayRange.value = true
+  try {
+    const result = await setHolidayDutyRange(deptId, { ...holidayRange })
+    const parts = [`${result.days} 天已${result.enabled ? '开启' : '关闭'}值班`]
+    if (result.created) parts.push(`新增 ${result.created} 个班次`)
+    if (result.cancelled) parts.push(`取消 ${result.cancelled} 个班次`)
+    ElMessage.success(parts.join('，'))
+    holidayRangeVisible.value = false
+    reload()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '设置假期值班失败'))
+  } finally {
+    savingHolidayRange.value = false
   }
 }
 
@@ -441,9 +484,12 @@ const typeOptions = [
           </div>
           <div class="panel-sub">值班与值日互不影响，可分别开关和指定日期</div>
         </div>
-        <el-button v-if="auth.canEdit" type="primary" :loading="savingRule" @click="saveRule">
-          保存规则
-        </el-button>
+        <div class="rule-actions">
+          <el-button v-if="auth.canEdit" @click="openHolidayRange">整段假期值班</el-button>
+          <el-button v-if="auth.canEdit" type="primary" :loading="savingRule" @click="saveRule">
+            保存规则
+          </el-button>
+        </div>
       </div>
       <div class="panel-body rule-body">
         <div class="rule-row">
@@ -471,8 +517,11 @@ const typeOptions = [
             <el-checkbox v-model="rule.duty_rest_only" :disabled="!auth.canEdit">
               仅在休息日
             </el-checkbox>
+            <el-checkbox v-model="rule.holiday_duty" :disabled="!auth.canEdit">
+              节假日每天排
+            </el-checkbox>
             <HelpTip
-              text="开启“仅在休息日”时，所选星期只有被标记为休息日才安排值班，调休上班不排；关闭后所选星期均安排值班。节假日值班仍在日历上按天开启。"
+              text="开启“仅在休息日”时，所选星期只有被标记为休息日才安排值班，调休上班不排；关闭后所选星期均安排值班。“节假日每天排”开启后，节假日默认每天安排值班，可在日历上按天或整段关闭。"
             />
           </div>
           <span v-else class="rule-hint">已关闭，不再生成值班班次</span>
@@ -696,7 +745,7 @@ const typeOptions = [
               <el-radio-button value="holiday">节假日</el-radio-button>
             </el-radio-group>
             <div class="type-tip">
-              休息日只表示周末放假，是否值班仍按排班规则中的星期判断；标记为节假日才会取消值班。
+              休息日只表示周末放假，是否值班仍按排班规则中的星期判断；标记为节假日会按规则安排值班（默认每天），可关闭当天。
             </div>
           </div>
         </el-form-item>
@@ -733,10 +782,39 @@ const typeOptions = [
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="holidayRangeVisible" title="整段假期值班" width="min(440px, calc(100vw - 32px))">
+      <el-form label-width="96px" @submit.prevent="saveHolidayRange">
+        <el-form-item label="开始日期">
+          <el-date-picker v-model="holidayRange.start" type="date" value-format="YYYY-MM-DD" />
+        </el-form-item>
+        <el-form-item label="结束日期">
+          <el-date-picker v-model="holidayRange.end" type="date" value-format="YYYY-MM-DD" />
+        </el-form-item>
+        <el-form-item label="设置">
+          <el-radio-group v-model="holidayRange.enabled">
+            <el-radio-button :value="true">安排值班</el-radio-button>
+            <el-radio-button :value="false">不安排</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="holidayRangeVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingHolidayRange" @click="saveHolidayRange">
+          保存并同步排班
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.rule-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .legend {
   display: flex;
   align-items: center;

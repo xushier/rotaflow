@@ -8,6 +8,7 @@ import {
   fetchCandidates,
   fetchSchedule,
   generateSchedule,
+  resetSchedule,
   type Candidate,
   type ScheduleItem,
   type ScheduleResponse,
@@ -60,6 +61,10 @@ const page = ref(1)
 const loading = ref(false)
 const generating = ref(false)
 const deleting = ref(false)
+const resetVisible = ref(false)
+const resetSubmitting = ref(false)
+const resetIncludeUnavailable = ref(true)
+const resetRegenerate = ref(true)
 const data = ref<ScheduleResponse | null>(null)
 const selectedSlots = ref<ScheduleItem[]>([])
 
@@ -247,6 +252,42 @@ async function handleGenerate() {
   }
 }
 
+/* ---------- 重置排班 ---------- */
+function openReset() {
+  resetIncludeUnavailable.value = true
+  resetRegenerate.value = true
+  resetVisible.value = true
+}
+
+async function submitReset() {
+  const deptId = deptStore.currentId
+  if (!deptId) {
+    ElMessage.warning('请先选择部门')
+    return
+  }
+  resetSubmitting.value = true
+  try {
+    const result = await resetSchedule(
+      deptId,
+      resetIncludeUnavailable.value,
+      resetRegenerate.value,
+    )
+    const parts = [`清除 ${result.slots} 个班次、${result.assignments} 条分配`]
+    if (result.credits) parts.push(`返岗额度 ${result.credits} 条`)
+    if (result.ious) parts.push(`换班记录 ${result.ious} 条`)
+    if (result.unavailable) parts.push(`出差/请假 ${result.unavailable} 条`)
+    if (result.generated?.created) parts.push(`已按名单顺序重新生成 ${result.generated.created} 个班次`)
+    ElMessage.success(`已重置：${parts.join('，')}`)
+    resetVisible.value = false
+    selectedSlots.value = []
+    await load()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '重置排班失败'))
+  } finally {
+    resetSubmitting.value = false
+  }
+}
+
 /* ---------- 调整弹窗 ---------- */
 const adjustVisible = ref(false)
 const adjustLoading = ref(false)
@@ -354,8 +395,10 @@ function initial(name: string): string {
         </h1>
       </div>
       <div v-if="auth.canEdit" class="page-actions">
-        <HelpTip text="生成排班 = 按日历规则补齐范围内的班次并按轮转顺序指派人员：手动取消、删除的班次会重新生成；已有人且未取消的班次不会变动。日历里调整日期类型后，当天班次会自动补齐或取消，无需再点生成排班。" />
-        <el-button type="primary" :loading="generating" @click="handleGenerate">生成排班</el-button>
+        <HelpTip text="系统已自动补齐未来 60 天班次，并会随日历、请假出差、换班实时调整；仅在想排出更大范围、恢复被手动取消/删除的班次时手动点击。补齐不会改动已有人且未取消的班次。" />
+        <el-button type="primary" :loading="generating" @click="handleGenerate">补齐排班</el-button>
+        <HelpTip text="重置排班 = 清空该部门全部班次与历史分配、通知与操作记录、返岗优先额度、换班欠班，并把轮转光标归零；人员、办公室、日历与规则保留。默认重置后立即按人员管理里的顺序生成未来 60 天。" />
+        <el-button type="danger" plain @click="openReset">重置排班</el-button>
       </div>
     </div>
 
@@ -545,6 +588,25 @@ function initial(name: string): string {
         />
       </div>
     </div>
+
+    <el-dialog v-model="resetVisible" title="重置排班" width="480px">
+      <div class="reset-hint">
+        将清空当前部门的全部班次与人员分配（含历史记录）、通知与操作日志、返岗优先额度、换班欠班，并把轮转光标归零。
+        人员、办公室、日历与排班规则不受影响；勾选下方选项时会立即按人员管理里的顺序生成未来 60 天。
+      </div>
+      <el-checkbox v-model="resetIncludeUnavailable" class="reset-check">
+        同时清空出差/请假登记
+      </el-checkbox>
+      <el-checkbox v-model="resetRegenerate" class="reset-check">
+        重置后立即按当前顺序生成未来 60 天
+      </el-checkbox>
+      <template #footer>
+        <el-button @click="resetVisible = false">取消</el-button>
+        <el-button type="danger" :loading="resetSubmitting" @click="submitReset">
+          确认重置
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="adjustVisible" title="调整值班人员" width="420px">
       <div v-if="activeSlot" class="slot-meta">
@@ -784,6 +846,16 @@ function initial(name: string): string {
   font-size: 12.5px;
   color: var(--text-faint);
   padding-left: 64px;
+}
+
+.reset-hint {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.reset-check {
+  margin-top: 14px;
 }
 
 @media (max-width: 767px) {

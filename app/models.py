@@ -56,6 +56,8 @@ class Person(Base):
     wecom_userid: Mapped[str] = mapped_column(String(80), default="")
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 连续顺延次数：达到上限后需联系管理员，确认值班后清零
+    decline_streak: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
@@ -126,6 +128,8 @@ class ScheduleRule(Base):
     duty_weekdays: Mapped[str] = mapped_column(String(20), default="5")
     # 开启时仅所选星期的休息日安排值班；关闭则所选星期均安排
     duty_rest_only: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 节假日是否默认每天安排值班（可在日历上按天关闭）
+    holiday_duty: Mapped[bool] = mapped_column(Boolean, default=True)
     clean_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     # first_workday / every_workday / weekday
     clean_mode: Mapped[str] = mapped_column(String(20), default="first_workday")

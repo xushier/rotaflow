@@ -186,6 +186,43 @@ def _person_ok(
     return True
 
 
+def grant_debt_credit(
+    db: Session,
+    person_id: int,
+    duty_type: str,
+    office_id: int | None,
+    count: int = 1,
+    reason: str = "欠班补偿",
+) -> None:
+    """记一次欠班：之后出现空位时优先补给该人员，先欠先补。"""
+    if count <= 0:
+        return
+    credit = db.scalar(
+        select(PriorityCredit).where(
+            PriorityCredit.person_id == person_id,
+            PriorityCredit.duty_type == duty_type,
+            PriorityCredit.office_id.is_(None)
+            if office_id is None
+            else PriorityCredit.office_id == office_id,
+            PriorityCredit.remaining > 0,
+            PriorityCredit.expires_at > now(),
+        )
+    )
+    if credit is not None:
+        credit.remaining += count
+        return
+    db.add(
+        PriorityCredit(
+            person_id=person_id,
+            duty_type=duty_type,
+            office_id=office_id,
+            remaining=count,
+            expires_at=now() + timedelta(days=3650),
+            reason=reason,
+        )
+    )
+
+
 def create_assignment(
     db: Session,
     slot: Slot,
@@ -253,7 +290,9 @@ def _assign_priority(
         if slot.office_id is None
         else PriorityCredit.office_id == slot.office_id
     )
-    credits = db.scalars(stmt.order_by(PriorityCredit.expires_at)).all()
+    credits = db.scalars(
+        stmt.order_by(PriorityCredit.created_at, PriorityCredit.id)
+    ).all()
     for credit in credits:
         person = db.get(Person, credit.person_id)
         if not _person_ok(db, slot, person, member_ids):
@@ -677,6 +716,88 @@ def replan_future(
     return {"cleared": cleared, **stats}
 
 
+def reset_department_schedule(
+    db: Session, department_id: int, include_unavailable: bool = True
+) -> dict[str, int]:
+    """清空部门排班及派生数据，轮转光标归零。
+
+    删除：全部班次与分配（含历史）、通知、操作记录、换班欠班、返岗优先额度；
+    可选删除出差/请假登记。保留人员、办公室、日历、排班规则与通知配置。
+    """
+    department = db.get(Department, department_id)
+    if department is None:
+        raise ValueError("部门不存在")
+
+    slot_ids = select(Slot.id).where(Slot.department_id == department_id)
+    assignment_ids = select(Assignment.id).where(Assignment.slot_id.in_(slot_ids))
+    person_ids = select(Person.id).where(Person.department_id == department_id)
+    rotation_ids = select(Rotation.id).where(Rotation.department_id == department_id)
+
+    # 先断开互换记录与父子引用，避免外键约束阻止删除
+    db.execute(
+        update(SwapIOU)
+        .where(SwapIOU.assignment_id.in_(assignment_ids))
+        .values(assignment_id=None)
+    )
+    db.execute(
+        update(Assignment)
+        .where(Assignment.slot_id.in_(slot_ids))
+        .values(parent_assignment_id=None)
+    )
+    notices = db.execute(
+        delete(Notice).where(Notice.assignment_id.in_(assignment_ids))
+    ).rowcount
+    events = db.execute(
+        delete(AssignmentEvent).where(AssignmentEvent.assignment_id.in_(assignment_ids))
+    ).rowcount
+    assignments = db.execute(
+        delete(Assignment).where(Assignment.slot_id.in_(slot_ids))
+    ).rowcount
+    db.execute(
+        update(Slot)
+        .where(Slot.department_id == department_id)
+        .values(current_assignment_id=None)
+    )
+    slots = db.execute(delete(Slot).where(Slot.department_id == department_id)).rowcount
+    ious = db.execute(
+        delete(SwapIOU).where(SwapIOU.department_id == department_id)
+    ).rowcount
+    credits = db.execute(
+        delete(PriorityCredit).where(PriorityCredit.person_id.in_(person_ids))
+    ).rowcount
+    unavailable = 0
+    if include_unavailable:
+        unavailable = db.execute(
+            delete(PersonUnavailable).where(PersonUnavailable.person_id.in_(person_ids))
+        ).rowcount
+
+    db.execute(
+        update(Rotation)
+        .where(Rotation.department_id == department_id)
+        .values(cursor=0)
+    )
+    db.execute(
+        update(RotationMember)
+        .where(RotationMember.rotation_id.in_(rotation_ids))
+        .values(skip_credits=0)
+    )
+    db.execute(
+        update(Person)
+        .where(Person.department_id == department_id)
+        .values(decline_streak=0)
+    )
+    db.flush()
+    return {
+        "slots": slots,
+        "assignments": assignments,
+        "notices": notices,
+        "events": events,
+        "ious": ious,
+        "credits": credits,
+        "unavailable": unavailable,
+    }
+
+
 def _swap_rotation_turn(
     db: Session, slot: Slot, old: Assignment | None, person: Person
 ) -> bool:
@@ -728,21 +849,6 @@ def _swap_rotation_turn(
     return False
 
 
-def _credit_extra_service(db: Session, slot: Slot, person: Person) -> None:
-    """无法交换时记一次欠班：后续轮转轮到该人员时跳过一次。"""
-    rotation = db.get(Rotation, slot.rotation_id)
-    if rotation is None:
-        return
-    member = db.scalar(
-        select(RotationMember).where(
-            RotationMember.rotation_id == rotation.id,
-            RotationMember.person_id == person.id,
-        )
-    )
-    if member is not None:
-        member.skip_credits += 1
-
-
 def reassign_slot(
     db: Session, slot: Slot, person_id: int, actor: str = "admin"
 ) -> tuple[Assignment | None, str]:
@@ -787,7 +893,14 @@ def reassign_slot(
     elif slot.day < now().date():
         pass  # 历史班次只做记录，不再调整未来轮转
     elif not _swap_rotation_turn(db, slot, previous, person):
-        _credit_extra_service(db, slot, person)
+        # 无法等额互换时，给被替换的人记欠班，之后优先补回
+        grant_debt_credit(
+            db,
+            previous.person_id,
+            slot.duty_type,
+            slot.office_id,
+            reason="调整补班优先",
+        )
     db.commit()
     return assignment, ""
 
@@ -854,23 +967,18 @@ def mark_unavailable(
                 reassigned += 1
             else:
                 unfilled += 1
-            if kind == "trip":
-                key = (assignment.person_id, slot.duty_type, slot.office_id)
-                credit_counts[key] = credit_counts.get(key, 0) + 1
+            key = (assignment.person_id, slot.duty_type, slot.office_id)
+            credit_counts[key] = credit_counts.get(key, 0) + 1
 
     credits = 0
     for (person_id, duty_type, office_id), count in credit_counts.items():
-        db.add(
-            PriorityCredit(
-                person_id=person_id,
-                duty_type=duty_type,
-                office_id=office_id,
-                remaining=count,
-                expires_at=datetime.combine(
-                    end + timedelta(days=90), time(23, 59)
-                ),
-                reason="出差返岗优先",
-            )
+        grant_debt_credit(
+            db,
+            person_id,
+            duty_type,
+            office_id,
+            count=count,
+            reason="出差返岗优先" if kind == "trip" else "请假补班优先",
         )
         credits += count
 

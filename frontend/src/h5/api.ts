@@ -39,6 +39,7 @@ export interface AssignmentDetail {
   eligible: EligiblePerson[]
   is_handoff: boolean
   can_adjust: boolean
+  can_report_unavailable: boolean
 }
 
 export interface ActionResult {
@@ -76,6 +77,23 @@ export async function runAction(
   if (!res.ok) {
     const detail = (await res.json().catch(() => null)) as { detail?: string } | null
     return { ok: false, message: detail?.detail || `请求失败（${res.status}）` }
+  }
+  return (await res.json()) as ActionResult
+}
+
+export async function reportUnavailable(
+  token: string,
+  days: number,
+  kind: 'trip' | 'leave',
+): Promise<ActionResult> {
+  const res = await fetch(`${base(token)}/unavailable`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ days, kind }),
+  })
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null)) as { detail?: string } | null
+    return { ok: false, message: detail?.detail || `登记失败（${res.status}）` }
   }
   return (await res.json()) as ActionResult
 }

@@ -19,6 +19,7 @@ from .notify import schedule_notices
 from .planning import (
     create_assignment,
     eligible_people,
+    grant_debt_credit,
     has_conflict,
     is_available,
 )
@@ -93,6 +94,9 @@ def confirm(db: Session, token: str) -> tuple[bool, str]:
         return False, "该班次已处理，无法再确认"
     assignment.status = "confirmed"
     assignment.confirmed_at = now()
+    person = db.get(Person, assignment.person_id)
+    if person is not None:
+        person.decline_streak = 0
     event(db, assignment.id, "confirmed", actor=assignment.person_id)
     if assignment.source == "swap":
         iou = db.scalar(
@@ -116,7 +120,7 @@ def confirm(db: Session, token: str) -> tuple[bool, str]:
 
 
 def _next_rotation_person(
-    db: Session, slot: Slot, exclude_ids: set[int]
+    db: Session, slot: Slot, exclude_ids: set[int], after_person_id: int | None = None
 ) -> tuple[Person | None, int | None]:
     rotation = db.get(Rotation, slot.rotation_id)
     if rotation is None:
@@ -129,8 +133,14 @@ def _next_rotation_person(
     if not members:
         return None, None
     count = len(members)
+    start = rotation.cursor
+    if after_person_id is not None:
+        for index, member in enumerate(members):
+            if member.person_id == after_person_id:
+                start = (index + 1) % count
+                break
     for offset in range(count):
-        index = (rotation.cursor + offset) % count
+        index = (start + offset) % count
         member = members[index]
         if not member.active or member.person_id in exclude_ids:
             continue
@@ -174,10 +184,25 @@ def decline(db: Session, token: str) -> tuple[bool, str, str | None]:
     if assignment.status != "pending":
         return False, "该班次已处理", None
     slot = db.get(Slot, assignment.slot_id)
-    target, index = _next_rotation_person(db, slot, {assignment.person_id})
+    person = db.get(Person, assignment.person_id)
+    if person is not None and person.decline_streak >= 2:
+        return False, "你已连续顺延 2 次，请本人值班或联系管理员调整", None
+    target, index = _next_rotation_person(
+        db, slot, {assignment.person_id}, after_person_id=assignment.person_id
+    )
     if target is None:
         return False, "当前池子里没有可顺延的人，请联系管理员", None
     new_assignment = _start_handoff(db, assignment, target, "reassign")
+    if person is not None:
+        person.decline_streak += 1
+        # 让出的班次记一次欠班，之后出现空位时优先补给他
+        grant_debt_credit(
+            db,
+            person.id,
+            slot.duty_type,
+            slot.office_id,
+            reason="顺延补班优先",
+        )
     rotation = db.get(Rotation, slot.rotation_id)
     rotation.cursor = (index + 1) % max(
         len(
@@ -309,6 +334,9 @@ def auto_accept_due(db: Session) -> int:
     count = 0
     for assignment in due:
         assignment.status = "auto_accepted"
+        person = db.get(Person, assignment.person_id)
+        if person is not None:
+            person.decline_streak = 0
         event(db, assignment.id, "auto_accepted", detail="超时未操作，默认接受")
         count += 1
     if count:

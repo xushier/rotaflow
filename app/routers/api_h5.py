@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..config import now
 from ..db import get_db
 from ..models import Assignment, Department, Office, Person, Slot
 from ..services import actions
 from ..services.calendar import weekday_cn
-from ..services.planning import eligible_people
+from ..services.planning import eligible_people, mark_unavailable
 
 router = APIRouter(prefix="/api/h5", tags=["h5-api"])
 
@@ -34,6 +37,11 @@ DUTY_LABELS = {"duty": "值班", "clean": "值日"}
 
 class PersonAction(BaseModel):
     person_id: int
+
+
+class UnavailableIn(BaseModel):
+    days: int = 1
+    kind: str = "trip"
 
 
 def _get_or_404(db: Session, token: str) -> Assignment:
@@ -130,6 +138,9 @@ def get_assignment(token: str, db: Session = Depends(get_db)):
         ),
         "can_adjust": assignment.status == "pending"
         and not assignment.requires_explicit,
+        "can_report_unavailable": assignment.status
+        in ("pending", "confirmed", "auto_accepted")
+        and slot.day >= now().date(),
     }
 
 
@@ -161,3 +172,43 @@ def swap(token: str, payload: PersonAction, db: Session = Depends(get_db)):
 def reject(token: str, db: Session = Depends(get_db)):
     ok, msg, parent_token = actions.reject_handoff(db, token)
     return {"ok": ok, "message": msg, "parent_token": parent_token}
+
+
+@router.post("/assignments/{token}/unavailable")
+def report_unavailable(
+    token: str, payload: UnavailableIn, db: Session = Depends(get_db)
+):
+    """本人自助登记出差/请假：立即生效，受影响班次自动顺延。"""
+    assignment = _get_or_404(db, token)
+    if assignment.status not in ("pending", "confirmed", "auto_accepted"):
+        raise HTTPException(status_code=400, detail="该班次已处理，无法登记")
+    if payload.kind not in ("trip", "leave"):
+        raise HTTPException(status_code=400, detail="请选择出差或请假")
+    if payload.days < 1 or payload.days > 60:
+        raise HTTPException(status_code=400, detail="天数应在 1-60 天之间")
+    slot = db.get(Slot, assignment.slot_id)
+    if slot is None:
+        raise HTTPException(status_code=404, detail="班次数据不完整")
+    if slot.day < now().date():
+        raise HTTPException(status_code=400, detail="该班次已过期，请联系管理员")
+
+    start = max(slot.day, now().date())
+    end = start + timedelta(days=payload.days - 1)
+    stats = mark_unavailable(
+        db,
+        slot.department_id,
+        [assignment.person_id],
+        start,
+        end,
+        payload.kind,
+        note="H5 自助登记",
+        reassign=True,
+    )
+    label = "出差" if payload.kind == "trip" else "请假"
+    parts = [f"已登记{label} {start.strftime('%m月%d日')} 起 {payload.days} 天"]
+    if stats["reassigned"]:
+        parts.append(f"{stats['reassigned']} 个班次已顺延")
+    if stats["unfilled"]:
+        parts.append(f"{stats['unfilled']} 个班次暂未排到人")
+    parts.append("返岗后优先补班")
+    return {"ok": True, "message": "，".join(parts), "stats": stats}

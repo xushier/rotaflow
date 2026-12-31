@@ -43,6 +43,7 @@ from ..services.planning import (
     generate_slots,
     reassign_slot,
     replan_future,
+    reset_department_schedule,
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin-api"])
@@ -86,6 +87,11 @@ class AssignIn(BaseModel):
 class GenerateIn(BaseModel):
     start: date | None = None
     end: date | None = None
+
+
+class ResetIn(BaseModel):
+    include_unavailable: bool = True
+    regenerate: bool = True
 
 
 @router.get("/session")
@@ -601,6 +607,31 @@ def remove_slots(dept_id: int, payload: SlotIdsIn, db: Session = Depends(get_db)
     removed = delete_slots(db, dept_id, payload.slot_ids)
     db.commit()
     return {"ok": True, "removed": removed}
+
+
+@router.post(
+    "/departments/{dept_id}/reset", dependencies=[Depends(require_editor)]
+)
+def reset(dept_id: int, payload: ResetIn, db: Session = Depends(get_db)):
+    """重置部门排班：清空全部班次与派生数据，轮转光标归零。"""
+    dept = db.get(Department, dept_id)
+    if dept is None:
+        raise HTTPException(status_code=404, detail="部门不存在")
+    try:
+        stats = reset_department_schedule(
+            db, dept_id, include_unavailable=payload.include_unavailable
+        )
+        generated = None
+        if payload.regenerate:
+            today = now().date()
+            generated = generate_slots(
+                db, dept_id, today, today + timedelta(days=settings.plan_horizon_days)
+            )
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"重置失败：{exc}") from exc
+    db.commit()
+    return {"ok": True, **stats, "generated": generated}
 
 
 @router.post(

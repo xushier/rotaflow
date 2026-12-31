@@ -49,14 +49,29 @@ def _upgrade_schema() -> None:
     from sqlalchemy import inspect, text
 
     inspector = inspect(engine)
-    if "rotation_members" not in inspector.get_table_names():
-        return
-    columns = {column["name"] for column in inspector.get_columns("rotation_members")}
-    if "skip_credits" not in columns:
+    tables = set(inspector.get_table_names())
+
+    def add_column(table: str, column: str, ddl: str) -> None:
+        if table not in tables:
+            return
+        columns = {item["name"] for item in inspector.get_columns(table)}
+        if column in columns:
+            return
         with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "ALTER TABLE rotation_members "
-                    "ADD COLUMN skip_credits INTEGER NOT NULL DEFAULT 0"
-                )
-            )
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {ddl}"))
+
+    add_column(
+        "rotation_members",
+        "skip_credits",
+        "skip_credits INTEGER NOT NULL DEFAULT 0",
+    )
+    add_column(
+        "people",
+        "decline_streak",
+        "decline_streak INTEGER NOT NULL DEFAULT 0",
+    )
+    add_column(
+        "schedule_rules",
+        "holiday_duty",
+        "holiday_duty BOOLEAN NOT NULL DEFAULT 1",
+    )

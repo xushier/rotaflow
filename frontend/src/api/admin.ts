@@ -277,6 +277,29 @@ export function replanSchedule(deptId: number, start: string, end: string) {
     .then((res) => res.data)
 }
 
+export function resetSchedule(
+  deptId: number,
+  includeUnavailable: boolean,
+  regenerate = true,
+) {
+  return http
+    .post<{
+      ok: boolean
+      slots: number
+      assignments: number
+      notices: number
+      events: number
+      ious: number
+      credits: number
+      unavailable: number
+      generated: SyncStats | null
+    }>(`/api/admin/departments/${deptId}/reset`, {
+      include_unavailable: includeUnavailable,
+      regenerate,
+    })
+    .then((res) => res.data)
+}
+
 /* ---------- 人员管理 ---------- */
 export interface PeopleOffice {
   id: number
@@ -532,6 +555,18 @@ export function toggleHolidayDuty(deptId: number, day: string) {
     .then((res) => res.data)
 }
 
+export function setHolidayDutyRange(
+  deptId: number,
+  payload: { start: string; end: string; enabled: boolean },
+) {
+  return http
+    .put<{ ok: boolean; days: number; enabled: boolean } & SyncStats>(
+      `/api/admin/departments/${deptId}/calendar/holiday-duty-range`,
+      payload,
+    )
+    .then((res) => res.data)
+}
+
 export function importCalendar(deptId: number, file: File) {
   const form = new FormData()
   form.append('file', file)
@@ -550,6 +585,7 @@ export interface ScheduleRule {
   duty_enabled: boolean
   duty_weekdays: number[]
   duty_rest_only: boolean
+  holiday_duty: boolean
   clean_enabled: boolean
   clean_mode: CleanMode
   clean_weekdays: number[]

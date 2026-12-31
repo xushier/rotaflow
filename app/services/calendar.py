@@ -25,6 +25,7 @@ DEFAULT_RULE = {
     "duty_enabled": True,
     "duty_weekdays": "5",
     "duty_rest_only": True,
+    "holiday_duty": True,
     "clean_enabled": True,
     "clean_mode": "first_workday",
     "clean_weekdays": "0",
@@ -67,6 +68,7 @@ def rule_to_dict(rule: ScheduleRule | None) -> dict:
             "duty_enabled": DEFAULT_RULE["duty_enabled"],
             "duty_weekdays": sorted(parse_weekdays(DEFAULT_RULE["duty_weekdays"])),
             "duty_rest_only": DEFAULT_RULE["duty_rest_only"],
+            "holiday_duty": DEFAULT_RULE["holiday_duty"],
             "clean_enabled": DEFAULT_RULE["clean_enabled"],
             "clean_mode": DEFAULT_RULE["clean_mode"],
             "clean_weekdays": sorted(parse_weekdays(DEFAULT_RULE["clean_weekdays"])),
@@ -75,6 +77,7 @@ def rule_to_dict(rule: ScheduleRule | None) -> dict:
         "duty_enabled": rule.duty_enabled,
         "duty_weekdays": sorted(parse_weekdays(rule.duty_weekdays)),
         "duty_rest_only": rule.duty_rest_only,
+        "holiday_duty": rule.holiday_duty,
         "clean_enabled": rule.clean_enabled,
         "clean_mode": rule.clean_mode,
         "clean_weekdays": sorted(parse_weekdays(rule.clean_weekdays)),
@@ -111,6 +114,16 @@ class CalendarResolver:
                 )
             ).all()
         )
+        self.duty_off_days = set(
+            db.scalars(
+                select(HolidayDutyDay.day).where(
+                    HolidayDutyDay.department_id == department_id,
+                    HolidayDutyDay.enabled.is_(False),
+                    HolidayDutyDay.day >= start,
+                    HolidayDutyDay.day <= end,
+                )
+            ).all()
+        )
 
         rule = get_schedule_rule(db, department_id)
         self.duty_enabled = rule.duty_enabled if rule else True
@@ -118,6 +131,7 @@ class CalendarResolver:
             parse_weekdays(rule.duty_weekdays) if rule else parse_weekdays("5")
         )
         self.duty_rest_only = rule.duty_rest_only if rule else True
+        self.holiday_duty = rule.holiday_duty if rule else True
         self.clean_enabled = rule.clean_enabled if rule else True
         self.clean_mode = rule.clean_mode if rule else "first_workday"
         if self.clean_mode not in CLEAN_MODE_LABELS:
@@ -138,7 +152,9 @@ class CalendarResolver:
             return False
         kind = self.day_type(day)
         if kind == "holiday":
-            # 假期期间的值班在日历上按天手动开启，不受所选星期限制
+            # 默认假期每天安排值班，可在日历上按天关闭；规则关闭时仍按天手动开启
+            if self.holiday_duty:
+                return day not in self.duty_off_days
             return day in self.duty_days
         if day.weekday() not in self.duty_weekdays:
             return False
@@ -146,6 +162,10 @@ class CalendarResolver:
             # 仅在休息日安排；调休上班的周六等按工作日处理，不排值班
             return kind == "rest"
         return True
+
+    def holiday_duty_enabled(self, day: date) -> bool:
+        """节假日当天是否安排值班（用于日历展示与开关）。"""
+        return day not in self.duty_off_days if self.holiday_duty else day in self.duty_days
 
     def is_clean(self, day: date) -> bool:
         """值日：默认每周第一个工作日，遇假期顺延；也可按工作日或指定星期。"""
@@ -197,6 +217,8 @@ def set_day_range(
 
 
 def toggle_holiday_duty(db: Session, department_id: int, day: date) -> bool:
+    rule = get_schedule_rule(db, department_id)
+    default_on = rule.holiday_duty if rule else True
     row = db.scalar(
         select(HolidayDutyDay).where(
             HolidayDutyDay.department_id == department_id, HolidayDutyDay.day == day
@@ -205,8 +227,32 @@ def toggle_holiday_duty(db: Session, department_id: int, day: date) -> bool:
     if row:
         row.enabled = not row.enabled
         return row.enabled
-    db.add(HolidayDutyDay(department_id=department_id, day=day, enabled=True))
-    return True
+    db.add(HolidayDutyDay(department_id=department_id, day=day, enabled=not default_on))
+    return not default_on
+
+
+def set_holiday_duty_range(
+    db: Session, department_id: int, start: date, end: date, enabled: bool
+) -> int:
+    """整段假期统一开启/关闭值班。"""
+    count = 0
+    day = start
+    while day <= end:
+        row = db.scalar(
+            select(HolidayDutyDay).where(
+                HolidayDutyDay.department_id == department_id,
+                HolidayDutyDay.day == day,
+            )
+        )
+        if row:
+            row.enabled = enabled
+        else:
+            db.add(
+                HolidayDutyDay(department_id=department_id, day=day, enabled=enabled)
+            )
+        count += 1
+        day += timedelta(days=1)
+    return count
 
 
 def parse_calendar_csv(raw: bytes) -> tuple[list[tuple[date, str]], int]:

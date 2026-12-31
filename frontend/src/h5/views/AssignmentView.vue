@@ -106,6 +106,12 @@
       </div>
 
       <p v-if="canConfirm" class="footnote">确认后如需变动，请及时联系管理员</p>
+
+      <div v-if="canReportUnavailable" class="actions">
+        <van-button plain block class="ghost" @click="showUnavailable = true">
+          我出差 / 请假
+        </van-button>
+      </div>
     </div>
 
     <van-action-sheet
@@ -115,6 +121,41 @@
       close-on-click-action
       @select="onAdjustSelect"
     />
+
+    <van-popup v-model:show="showUnavailable" position="bottom" round>
+      <div class="sheet">
+        <p class="sheet-title">登记出差 / 请假</p>
+        <p class="sheet-hint">
+          从本班次当天开始计算，提交后立即生效：期间班次自动顺延，返岗后优先为你补班。
+        </p>
+        <div class="unavailable-kind">
+          <button
+            type="button"
+            :class="['kind-btn', { on: unavailableKind === 'trip' }]"
+            @click="unavailableKind = 'trip'"
+          >
+            出差
+          </button>
+          <button
+            type="button"
+            :class="['kind-btn', { on: unavailableKind === 'leave' }]"
+            @click="unavailableKind = 'leave'"
+          >
+            请假
+          </button>
+          <van-stepper v-model="unavailableDays" :min="1" :max="60" integer />
+          <span class="unit">天</span>
+        </div>
+        <van-button
+          type="primary"
+          block
+          :loading="submitting"
+          @click="onReportUnavailable"
+        >
+          提交登记
+        </van-button>
+      </div>
+    </van-popup>
 
     <van-popup v-model:show="showPeople" position="bottom" round>
       <div v-if="detail" class="sheet">
@@ -152,6 +193,7 @@ import { showConfirmDialog, showToast } from 'vant'
 
 import {
   fetchAssignment,
+  reportUnavailable,
   runAction,
   type ActionName,
   type AssignmentDetail,
@@ -165,6 +207,9 @@ const submitting = ref(false)
 const detail = ref<AssignmentDetail | null>(null)
 const showAdjust = ref(false)
 const showPeople = ref(false)
+const showUnavailable = ref(false)
+const unavailableKind = ref<'trip' | 'leave'>('trip')
+const unavailableDays = ref(1)
 const pickerMode = ref<'designate' | 'swap'>('designate')
 
 const ADJUST_MODES: Record<string, 'decline' | 'designate' | 'swap'> = {
@@ -184,6 +229,9 @@ const isHandoffPending = computed(
   () => isPending.value && Boolean(detail.value?.is_handoff),
 )
 const canConfirm = computed(() => Boolean(detail.value?.can_adjust))
+const canReportUnavailable = computed(() =>
+  Boolean(detail.value?.can_report_unavailable),
+)
 
 const statusChipClass = computed(() => {
   const status = detail.value?.assignment.status
@@ -306,6 +354,32 @@ async function onReject() {
   )
   if (!ok) return
   await submitAction('reject')
+}
+
+async function onReportUnavailable() {
+  const label = unavailableKind.value === 'trip' ? '出差' : '请假'
+  const ok = await askConfirm(
+    `将登记${label} ${unavailableDays.value} 天，期间班次自动顺延，确认吗？`,
+    '确认登记',
+  )
+  if (!ok) return
+  submitting.value = true
+  try {
+    const res = await reportUnavailable(
+      token.value,
+      unavailableDays.value,
+      unavailableKind.value,
+    )
+    showToast(res.message)
+    if (res.ok) {
+      showUnavailable.value = false
+      await load()
+    }
+  } catch (error) {
+    showToast((error as Error).message || '登记失败')
+  } finally {
+    submitting.value = false
+  }
 }
 
 async function onAdjustSelect(action: { name?: string }) {

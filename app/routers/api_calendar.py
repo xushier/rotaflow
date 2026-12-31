@@ -21,6 +21,7 @@ from ..services.calendar import (
     rule_to_dict,
     set_day_range,
     set_day_type,
+    set_holiday_duty_range,
     toggle_holiday_duty,
     weekday_cn,
 )
@@ -51,10 +52,17 @@ class HolidayDutyIn(BaseModel):
     day: date
 
 
+class HolidayDutyRangeIn(BaseModel):
+    start: date
+    end: date
+    enabled: bool = True
+
+
 class ScheduleRuleIn(BaseModel):
     duty_enabled: bool = True
     duty_weekdays: list[int] = [5]
     duty_rest_only: bool = True
+    holiday_duty: bool = True
     clean_enabled: bool = True
     clean_mode: str = "first_workday"
     clean_weekdays: list[int] = [0]
@@ -171,6 +179,7 @@ def calendar_view(
     items = []
     counts = {"work": 0, "rest": 0, "holiday": 0}
     custom_count = 0
+    holiday_duty_count = 0
     day = range_start
     while day <= range_end:
         day_type = resolver.day_type(day)
@@ -183,6 +192,13 @@ def calendar_view(
         base_type = (
             global_row.day_type if global_row else day_type_hint(day)
         )
+        holiday_duty = (
+            resolver.holiday_duty_enabled(day)
+            if day_type == "holiday"
+            else day in duty_days
+        )
+        if day_type == "holiday" and holiday_duty:
+            holiday_duty_count += 1
         items.append(
             {
                 "day": day.isoformat(),
@@ -201,7 +217,7 @@ def calendar_view(
                 "is_work": day_type == "work",
                 "is_clean": resolver.is_clean(day),
                 "is_duty": resolver.is_duty(day),
-                "holiday_duty": day in duty_days,
+                "holiday_duty": holiday_duty,
                 "is_past": day < today,
                 "assignees": sorted(
                     assignees.get(day, []),
@@ -220,7 +236,7 @@ def calendar_view(
             "rest": counts.get("rest", 0),
             "holiday": counts.get("holiday", 0),
             "custom": custom_count,
-            "holiday_duty": len(duty_days),
+            "holiday_duty": holiday_duty_count,
         },
     }
 
@@ -308,6 +324,31 @@ def update_holiday_duty(
     return {"ok": True, "enabled": enabled, **stats}
 
 
+@router.put(
+    "/departments/{dept_id}/calendar/holiday-duty-range",
+    dependencies=[Depends(require_editor)],
+)
+def update_holiday_duty_range(
+    dept_id: int, payload: HolidayDutyRangeIn, db: Session = Depends(get_db)
+):
+    _department(db, dept_id)
+    if payload.end < payload.start:
+        raise HTTPException(status_code=400, detail="结束日期不能早于开始日期")
+    if (payload.end - payload.start).days > 60:
+        raise HTTPException(status_code=400, detail="单次设置范围不能超过 60 天")
+    count = set_holiday_duty_range(
+        db, dept_id, payload.start, payload.end, payload.enabled
+    )
+    db.flush()
+    today = now().date()
+    stats = {"created": 0, "restored": 0, "assigned": 0, "unfilled": 0, "cancelled": 0}
+    if payload.end >= today:
+        stats = sync_calendar_days(db, dept_id, max(payload.start, today), payload.end)
+    else:
+        db.commit()
+    return {"ok": True, "days": count, "enabled": payload.enabled, **stats}
+
+
 @router.get("/departments/{dept_id}/schedule-rule")
 def read_schedule_rule(dept_id: int, db: Session = Depends(get_db)):
     _department(db, dept_id)
@@ -349,6 +390,7 @@ def update_schedule_rule(
     rule.duty_enabled = payload.duty_enabled
     rule.duty_weekdays = format_weekdays(duty_days)
     rule.duty_rest_only = payload.duty_rest_only
+    rule.holiday_duty = payload.holiday_duty
     rule.clean_enabled = payload.clean_enabled
     rule.clean_mode = payload.clean_mode
     rule.clean_weekdays = format_weekdays(clean_days)

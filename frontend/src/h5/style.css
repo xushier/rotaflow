@@ -268,6 +268,37 @@ body {
   color: #9ca3af;
 }
 
+.unavailable-kind {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px 18px;
+}
+
+.kind-btn {
+  border: 1px solid #dcdfe6;
+  background: #fff;
+  color: #4b5563;
+  border-radius: 999px;
+  padding: 6px 18px;
+  font-size: 14px;
+}
+
+.kind-btn.on {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+  color: #2563eb;
+}
+
+.unavailable-kind .unit {
+  font-size: 13px;
+  color: #9ca3af;
+}
+
+.actions .van-button + .van-button {
+  margin-top: 10px;
+}
+
 .sheet-list {
   overflow-y: auto;
   padding: 4px 12px 12px;
